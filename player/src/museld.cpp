@@ -1522,6 +1522,16 @@ static musevk::VulkanManager &ensureSurface(PlayerSurface &surface, Logger &log,
         // SDL takes it: a devicectl console launch sends one as the app comes up
         // (seen 2026-11-10), which ended the browser screen at once
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+        // The Siri Remote is not a gamepad here: as one, its touch surface is a raw
+        // direction pad that goes pressed in whatever direction the thumb has moved
+        // from where it landed (a swipe up delivered Up and Right together, which
+        // moved the cursor and stepped the value), and its Menu button is a synthetic
+        // press SDL's own source calls unreliable (a tester was stuck on a menu page,
+        // 2026-11-28).  Left to tvOS, it arrives as a keyboard: one arrow per
+        // recognised swipe or ring click, Return for select, Escape for Menu/Back,
+        // Pause for play/pause -- the path an HDMI-CEC remote takes.  Game
+        // controllers still come as gamepads
+        SDL_SetHint(SDL_HINT_TV_REMOTE_AS_JOYSTICK, "0");
 #endif
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
             throw runtime_error(std::format("SDL_Init: {}", SDL_GetError()));

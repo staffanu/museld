@@ -34,10 +34,11 @@ TestFlight (the *TestFlight* entry under Done).
   (`SDL_Metal_CreateView` + `vkCreateMetalSurfaceEXT`) on all Apple platforms, with
   `VK_USE_PLATFORM_METAL_EXT` defined for the museld target; macOS frame exports are
   unchanged by this.
-- **App shell**: `SDL_main.h` on Apple (tvOS entry point), `SDL_INIT_GAMEPAD` with the
-  Siri Remote / controller buttons mapped onto the keys in `InputController`
-  (select, play/pause, Start → Space; Menu, Back → quit; touch surface/d-pad → arrows;
-  Y → audio track; shoulders → subtitle slots), `WILL_ENTER_BACKGROUND` /
+- **App shell**: `SDL_main.h` on Apple (tvOS entry point), `SDL_INIT_GAMEPAD` with a game
+  controller's buttons mapped onto the keys in `InputController`
+  (select, play/pause, Start → Space; Menu, Back → quit; d-pad → arrows;
+  Y → audio track; shoulders → subtitle slots; the Siri Remote is not a gamepad since
+  2026-11-28, see below), `WILL_ENTER_BACKGROUND` /
   `DID_ENTER_FOREGROUND` pausing the decoder and skipping all GPU work
   (`PlayerState::in_background`), `SDL_EVENT_TERMINATING` as quit.  SDL's UIKit runner
   keeps the process in its run loop after `main` returns, so `main` ends through
@@ -72,10 +73,9 @@ TestFlight (the *TestFlight* entry under Done).
     and it fell back to its null device silently: `AudioPlayback` asks for the
     playback category and forwards miniaudio's log to the audio category;
   - a remote's select and play/pause buttons arrive as *Return* key presses (an
-    HDMI-CEC remote for certain; the Siri Remote also when tvOS translates it rather
-    than SDL seeing it as a gamepad), the directions as arrow keys, back as Escape, so
-    Return pauses too.  No gamepad was seen with the CEC remote; the Siri Remote
-    gamepad mapping is still untested.
+    HDMI-CEC remote for certain; the Siri Remote too, since `SDL_TV_REMOTE_AS_JOYSTICK`
+    is 0), the directions as arrow keys, back as Escape, so Return pauses too, and the
+    Siri Remote's play/pause as the Pause key.  No gamepad was seen with the CEC remote.
 - **Measured on the A1842.**  NTSC 40 MHz over HTTP: about 24 frames/s of 30, the
   demodulator block at 16 ms for a 13 ms budget, 13 of them waiting for the GPU
   (2 ms HTTP read + FLAC); the decoder 22 ms per frame.  A 62.5 MHz raw capture ran
@@ -570,9 +570,6 @@ TestFlight (the *TestFlight* entry under Done).
 - The Apple TV sleeps after a while and then refuses to launch apps ("System is
   asleep - foreground app launch forbidden"): wake it with the remote first, or set
   Settings > General > Sleep After to Never while testing.
-- The Siri Remote as a gamepad (needs the original remote), and Menu/back quitting the
-  app: fine for development, but a tvOS app is not supposed to exit itself; a
-  settings screen that stays in the app replaces this later.
 - A `--seek` and `--pause` from the Xcode scheme work; a settings screen is for later.
 - The app icon and the top-shelf image (2026-11-12): a laserdisc and the name, drawn by
   `player/tvos/make-icons.py` (numpy + PIL, the bundled Noto Sans) into
@@ -628,6 +625,22 @@ TestFlight (the *TestFlight* entry under Done).
   broken symlinks named museld.app and libac3rf.a in build-tvos-device/src/Release-appletvos
   (to its own intermediates), and the next ordinary build fails with "unable to create
   directory ... museld.app" until they are removed.
+
+- **The Siri Remote as a keyboard** (2026-11-28): the first TestFlight tester, with the real
+  remote (the development here used an HDMI-CEC TV remote), got stuck on a menu page and
+  then could not close the menu, and swipes on the touch surface mostly stepped a line's
+  value instead of moving the cursor.  SDL opens the Siri Remote as a gamepad by default,
+  and museld opens every gamepad it sees: the touch surface is then the GameController
+  framework's direction pad, pressed in whatever direction the thumb has moved past a
+  threshold from where it landed, with no gesture recognition, so one swipe delivered Up
+  and Right in the same poll (the cursor moved and the new line's value stepped); and the
+  Menu button is a synthetic 250 ms press through a side channel that SDL's own source
+  calls unreliable as of tvOS 16.1 -- when it is lost, Back does nothing.  The hint
+  `SDL_TV_REMOTE_AS_JOYSTICK=0` (before `SDL_Init`) leaves the remote to tvOS: SDL's swipe
+  recognisers send one arrow per completed swipe, the ring clicks arrive as arrows, select
+  as Return, Menu/Back as Escape, play/pause as the Pause key (now Space's twin), the path
+  the CEC remote took all along.  Game controllers are still gamepads.  Build 6.  Not
+  verified with a Siri Remote here (none at hand); the tester has it.
 
 - **The subtitle overlay's dispatch** (2026-11-27): MUSE from the NAS dropped audio at fixed
   positions (167 and 224 s into Ursa Minor Blue) and not when the same bytes came from another

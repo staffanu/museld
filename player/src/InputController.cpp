@@ -256,7 +256,8 @@ bool InputController::poll(SDL_Window *window,
         if (checkKey(SDL_SCANCODE_DOWN)) m_menu->handleKey(MenuKey::eDown);
         if (checkKey(SDL_SCANCODE_LEFT)) m_menu->handleKey(MenuKey::eLeft);
         if (checkKey(SDL_SCANCODE_RIGHT)) m_menu->handleKey(MenuKey::eRight);
-        if (checkKey(SDL_SCANCODE_SPACE) || checkKey(SDL_SCANCODE_RETURN)) m_menu->handleKey(MenuKey::eSelect);
+        if (checkKey(SDL_SCANCODE_SPACE) || checkKey(SDL_SCANCODE_RETURN) || checkKey(SDL_SCANCODE_PAUSE))
+            m_menu->handleKey(MenuKey::eSelect);
         if (checkKey(SDL_SCANCODE_M) && !m_menu_is_screen) {
             m_menu->close();
         } else if (checkKey(SDL_SCANCODE_ESCAPE) || checkKey(SDL_SCANCODE_BACKSPACE)) {
@@ -282,10 +283,10 @@ bool InputController::poll(SDL_Window *window,
         return false;
     if (checkKey(SDL_SCANCODE_TAB))
         PlayerActions::toggleFullScreen(window, full_screen, m_log);
-    // Return as well as Space: on tvOS a remote's select and play/pause
-    // buttons (an HDMI-CEC remote, or the Siri Remote through tvOS's own
-    // translation) arrive as Return key presses
-    if (checkKey(SDL_SCANCODE_SPACE) || checkKey(SDL_SCANCODE_RETURN))
+    // Return and Pause as well as Space: on tvOS a remote's select arrives as
+    // Return (an HDMI-CEC remote's play/pause too) and the Siri Remote's
+    // play/pause button as Pause
+    if (checkKey(SDL_SCANCODE_SPACE) || checkKey(SDL_SCANCODE_RETURN) || checkKey(SDL_SCANCODE_PAUSE))
         PlayerActions::togglePause(state);
     if (checkKey(SDL_SCANCODE_N))
         PlayerActions::stepOneField(state);
