@@ -229,7 +229,9 @@ MenuPage *buildPlayerMenu(Menu &menu, const PlayerMenuBindings &b, MenuPage *ope
                                   [&s](int) { toggleDiscCode(s); }));
     info->items.push_back(setting("Pointer readout", "C", [&s] { return onOff(s.enable_cursor); },
                                   [&s](int) { toggleCursor(s); }, [b] { return !b.is_tvos; }));
-    info->items.push_back(action("Export frame", "S", [&s] { exportFrame(s); }));
+    // Not on tvOS: the export writes a PNG into the working directory, which is
+    // read-only there (a tester tried it, 2026-11-28)
+    info->items.push_back(action("Export frame", "S", [&s] { exportFrame(s); }, [b] { return !b.is_tvos; }));
     menu.setRoot(root);
     return root;
 }
