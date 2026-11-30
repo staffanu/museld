@@ -639,8 +639,8 @@ TestFlight (the *TestFlight* entry under Done).
   `SDL_TV_REMOTE_AS_JOYSTICK=0` (before `SDL_Init`) leaves the remote to tvOS: SDL's swipe
   recognisers send one arrow per completed swipe, the ring clicks arrive as arrows, select
   as Return, Menu/Back as Escape, play/pause as the Pause key (now Space's twin), the path
-  the CEC remote took all along.  Game controllers are still gamepads.  Build 6.  Not
-  verified with a Siri Remote here (none at hand); the tester has it.
+  the CEC remote took all along.  Game controllers are still gamepads.  Build 6, which
+  the tester confirmed on 2026-11-30 (no Siri Remote at hand here).
 
 - **The subtitle overlay's dispatch** (2026-11-27): MUSE from the NAS dropped audio at fixed
   positions (167 and 224 s into Ursa Minor Blue) and not when the same bytes came from another
