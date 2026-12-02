@@ -75,6 +75,20 @@ Last revised 2026-11-23.
 - **AC3 bitstream passthrough** to the audio device for an AV receiver, instead of decoding to
   5.1 PCM.  Natural for the decoder-box setup.
 - **Direct USB capture input** (Domesday Duplicator, Picoscope) without an external program.
+- **HTTPS on the desktop builds**, not on tvOS (decided 2026-12-02).  As a streaming transport
+  it buys little: the captures are too large for anything but the home network, where http
+  works, and a NAS's self-signed certificate is exactly what would stop a stream from "just
+  working".  As a client of public services it is a different matter: the OCR translation
+  worker speaks OpenAI-compatible chat completions through cpp-httplib, and Anthropic serves
+  that format at https://api.anthropic.com/v1/ (a Developer API key as the bearer token, a
+  Claude model name; documented as a layer for testing and comparing models, the native
+  Messages API being a small change to the JSON and two headers), so TLS in the desktop build
+  would let `--ocr-translate` use a hosted model, and the same client then fetches .srt files
+  and streams from an https:// server with no further code.  TLS costs nothing at run time for
+  a few kilobytes of JSON (and a decryption pass of 3-12 % of one core for a stream); the cost
+  is cpp-httplib's OpenSSL dependency in the build and the packages (docs/packaging.md), with
+  the system trust store doing the certificate work.  The tvOS build stays http: OpenSSL would
+  have to be built and a CA bundle shipped there, for no gain.
 - **OCR polish:** a presentation-delay buffer would remove the one-second subtitle lag and allow
   inpainting the burned-in text away; in-flight translations should be flushed at exit.
 
