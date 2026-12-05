@@ -16,11 +16,13 @@
 
 using namespace std;
 
-FrameBuffer::FrameBuffer(Logger &log, int frame_no, std::shared_ptr<musevk::VulkanBuffer> data)
+FrameBuffer::FrameBuffer(Logger &log, int frame_no, std::shared_ptr<musevk::VulkanBuffer> data,
+                         std::shared_ptr<musevk::VulkanBuffer> raw)
 : m_frame_no(frame_no),
   m_input_offset(-1),
   m_input_samples_per_sample(0),
   m_data(std::move(data)),
+  m_raw(std::move(raw)),
   m_fields({FieldBufferView(log, frame_no, m_data, 0), FieldBufferView(log, frame_no, m_data, 1) }),
   m_disc_code(nullptr) {
 }

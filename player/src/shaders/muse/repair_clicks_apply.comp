@@ -1,0 +1,44 @@
+#version 450
+
+// The repair of the clicks repair_clicks_find.comp flagged, on the frame buffer
+// after rescale, de-emphasis and gamma: a sample within three of a flagged one
+// (the de-emphasis filter's reach) takes the mean of the two same-phase
+// neighbour frames, which agree there.  Invoked with global invocation ids from
+// (0, 0) to (MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT).
+
+#include "muse.h"
+
+layout(set = 0, binding = 0) buffer readonly flags_buffer {
+    uint8_t flags[][MUSE_TOTAL_WIDTH];
+};
+
+layout(set = 0, binding = 1) buffer frame_buffer {
+    float16_t frame[][MUSE_TOTAL_WIDTH];
+};
+
+layout(set = 0, binding = 2) buffer readonly next_frame_buffer {
+    float16_t next_frame[][MUSE_TOTAL_WIDTH];
+};
+
+layout(set = 0, binding = 3) buffer readonly prev_frame_buffer {
+    float16_t prev_frame[][MUSE_TOTAL_WIDTH];
+};
+
+void main() {
+    uint row = gl_GlobalInvocationID.y;
+    uint col = gl_GlobalInvocationID.x;
+    if (row >= MUSE_TOTAL_HEIGHT || col >= MUSE_TOTAL_WIDTH)
+        return;
+    bool is_picture_area = (row >= 46 && row < 562 || row >= 608 && row < 1124) && col >= 106;
+    bool is_color_area = (row >= 42 && row < 558 || row >= 604 && row < 1120) && col >= 11 && col < 105;
+    if (!is_picture_area && !is_color_area)
+        return;
+    int lo = is_picture_area ? 106 : 11;
+    int hi = is_picture_area ? MUSE_TOTAL_WIDTH : 105;
+    for (int j = max(int(col) - 3, lo); j <= min(int(col) + 3, hi - 1); j++) {
+        if (flags[row][j] != uint8_t(0)) {
+            frame[row][col] = float16_t(0.5 * (float(next_frame[row][col]) + float(prev_frame[row][col])));
+            return;
+        }
+    }
+}

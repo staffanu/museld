@@ -69,7 +69,14 @@ private:
     Shaders m_shaders;
     const bool m_decode_video;
     static constexpr uint32_t c_no_frame_yet = UINT32_MAX; // a slot nothing has been read into
-    std::array<uint32_t, 3> m_frame_seek_generation{c_no_frame_yet, c_no_frame_yet, c_no_frame_yet}; // of the frames in m_frame_buffers, by slot
+    // The ring of frames: the newest read frame at slot 0, the displayed frame
+    // c_lookahead slots behind it (its two same-phase neighbours, slots 0 and
+    // 2 * c_lookahead, are what the click repair compares it with), and its
+    // temporal history for the inter-frame decode and the motion detection
+    // in the two slots after it
+    static constexpr int c_lookahead = 2;
+    static constexpr int c_ring_size = 2 * c_lookahead + 1;
+    std::array<uint32_t, c_ring_size> m_frame_seek_generation; // of the frames in m_frame_buffers, by slot
     const bool m_decode_all_fields;
     const bool m_decode_audio;
     musevk::TimestampQueryPool *m_timestamp_query_pool; // if set we use it
@@ -91,6 +98,12 @@ private:
     AudioDecoder m_audio_decoder;
     EfmDecoder m_efm_decoder;
     EfmPcmProcessor m_efm_pcm_processor;
+    // A read's audio, decoded as the frame comes in (the decoders keep their
+    // state in read order) and delivered c_lookahead reads later, with its frame
+    struct HeldAudio {
+        std::optional<TrackAudio> muse, efm;
+    };
+    std::deque<HeldAudio> m_held_audio;
     MuseAdaptiveEqualizer m_equalizer;
     std::deque<FrameBuffer *> m_frame_buffers; // The front (index 0) is the newest received frame
 };

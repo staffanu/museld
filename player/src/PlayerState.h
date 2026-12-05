@@ -34,6 +34,7 @@ struct PlayerState {
     bool picture_fresh = false;
     bool export_frame = false;
     bool use_3d_comb = true; // NTSC: temporal Y/C separation on still parts
+    bool click_repair = true; // MUSE: the clicks of a weak carrier replaced from the neighbour frames
     bool film_mode = true;   // NTSC: reverse-telecine weave on a 3:2 cadence lock
     Decoder::TemporalNr temporal_nr = Decoder::TemporalNr::eOff; // SDTV: motion-gated temporal noise reduction
     bool edge_directed = true; // SDTV: the moving parts' missing lines interpolated along the edge direction

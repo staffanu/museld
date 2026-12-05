@@ -207,6 +207,7 @@ This was checked on the ethadc UDP stream with disc changes made from captures
 | `--eq <mode>` | MUSE adaptive equaliser mode: `on` (default, taps adapt continuously via LMS), `frozen` (use current taps without further adaptation), `off` (bypass the equaliser) |
 | `--field-interpolation <mode>` | Initial de-interlacing mode: `normal` (motion-adaptive), `intra-field`, or `inter-frame` — same as keys 1/2/3 |
 | `--no-3d-comb` | Start with the temporal Y/C separation off (spatial 3-line comb everywhere) — same as key 4 |
+| `--no-click-repair` | MUSE: leave the demodulator's cycle slips unrepaired (see the MUSE data flow below) |
 | `--no-edge-directed` | NTSC/PAL: interpolate the moving parts of the picture from the two vertical neighbours only, instead of along the local edge direction (see the de-interlacing notes below) |
 | `--nr <level>` | NTSC/PAL: temporal noise reduction, `off` (default), `low` or `high` — same as key 6. A first-order recursion over the fields on the decoded luma and chroma, gated per pixel by the motion masks that also gate the de-interlacer's weave, so only the still parts of the picture are averaged and nothing that moves is smeared. Low keeps half of the previous output, high three quarters; on still parts that is about 5 and 8 dB less noise on top of the 3D comb's frame averaging. The price is a trail of a few fields behind anything the motion detector misses, such as a slow fade or very low-contrast motion in noise. |
 | `--no-film-mode` | NTSC: start with the film mode off instead of auto — same as key 5 |
@@ -659,6 +660,23 @@ judging a chain by its polarity sequence (the sync alternates line to line, a pi
 not) and verifying it by the frame pulses of lines 1-2 before it becomes the lattice, which also
 anchors the frame.  Vulkan command recording and SDL event handling run on the main
 thread. The GPU pipeline has two stages separated by a semaphore.
+
+The frame shown is two frames behind the one read.  A weak carrier makes the FM demodulator
+slip a cycle now and then, an impulse of a sample or two in the baseband that shows as a black
+break across a white stroke or a bright dot on black, and nothing in the frame itself, nor in
+the frames before it, tells such a sample from picture: text at this resolution has strokes one
+sample wide, film weave moves them by fractions of a sample, and on 2:3 pulldown the same-phase
+frames before and after are often the same film frame while the one between is the other.  What
+a click never is, is repeatable, so the decoder keeps five frames and repairs each one once the
+frames two before and two after it are in: a run of at most three samples that departs from
+both where they agree, whose summed departure is about one carrier cycle (the slip is a fixed
+step of the phase, so its area in the baseband is a quantum that a moved stroke's alternating
+departure never adds up to) and whose flanks sum to little, is replaced over the de-emphasis
+filter's reach by the neighbours' mean.  `--no-click-repair` turns it off; the two-frame delay
+stays.  Measured on a Top Gun side from an HLD-X9 (2026-12-05): five to ten clicks per frame on
+its title card, 87 % of them found and the picture's one-frame departures from the adjacent
+frames down by 3800 for 1200 introduced where the repaired stroke is the neighbours' rather
+than the frame's own; on clean captures the repair changes nothing or a sample or two a second.
 
 The MUSE audio (the ternary data on the audio lines, deinterleaved, BCH-corrected and
 DPCM-decoded, two channels in mode B or four in mode A) is concealed like the EFM track: a

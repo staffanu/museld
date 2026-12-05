@@ -39,10 +39,9 @@ public:
                                            const std::pair<float, float> &rescale, DropoutMode dropout_mode);
 
     // Adaptive equaliser FIR + float→fp16 input adapter.  Reads float video_input,
-    // writes fp16 into the internal equalised buffer (accessible via
-    // getEqualizedInputBuffer()).  Must be called before
-    // applyRescaleAndDeemphasisAndGamma, which takes getEqualizedInputBuffer() as
-    // its video_input.
+    // writes fp16 into `output` (the frame's raw buffer, which the click
+    // detection reads later).  Must be called before
+    // applyRescaleAndDeemphasisAndGamma, which takes that buffer as its video_input.
     //
     // When active is false the shader runs with a 1-tap identity filter — just a
     // float→fp16 conversion with no convolution work — so this method is always
@@ -51,11 +50,24 @@ public:
     static constexpr int c_equalizer_num_taps = 33;
     void applyEqualizer(musevk::CommandBuffer &sq,
                         std::shared_ptr<musevk::VulkanBuffer> const &video_input,
+                        std::shared_ptr<musevk::VulkanBuffer> const &output,
                         std::array<float, c_equalizer_num_taps> const &taps,
                         bool active);
-    [[nodiscard]] std::shared_ptr<musevk::VulkanBuffer> getEqualizedInputBuffer() const;
 
     void decodeIntraField(musevk::CommandBuffer &sq, FieldBufferView &field);
+    // Replaces the clicks of `frame` (see repair_clicks.comp) from its same-phase
+    // neighbours, the frames read two before and two after it
+    // Replaces the clicks of `frame` (see repair_clicks_find.comp) found on the
+    // raw basebands of it and its same-phase neighbours, the frames read two
+    // before and two after it, from their frame buffers
+    void repairClicks(musevk::CommandBuffer &sq,
+                      std::shared_ptr<musevk::VulkanBuffer> const &raw,
+                      std::shared_ptr<musevk::VulkanBuffer> const &next_raw,
+                      std::shared_ptr<musevk::VulkanBuffer> const &prev_raw,
+                      std::shared_ptr<musevk::VulkanBuffer> const &frame,
+                      std::shared_ptr<musevk::VulkanBuffer> const &next_frame,
+                      std::shared_ptr<musevk::VulkanBuffer> const &prev_frame,
+                      std::pair<float, float> const &rescale);
 
     bool decodeInterFrameAndDetectMotion(musevk::CommandBuffer &sq,
                                          const std::vector<std::reference_wrapper<FieldBufferView>> &fields,
@@ -102,6 +114,9 @@ private:
     std::shared_ptr<musevk::ComputeShader> m_apply_equalizer_algo;
     std::shared_ptr<musevk::ComputeShader> m_apply_rescale_and_non_linear_algo;
     std::shared_ptr<musevk::ComputeShader> m_apply_dropout_compensation_algo;
+    std::shared_ptr<musevk::ComputeShader> m_repair_clicks_find_algo;
+    std::shared_ptr<musevk::ComputeShader> m_repair_clicks_apply_algo;
+    std::shared_ptr<musevk::VulkanBuffer> m_click_flags_buffer; // MUSE_TOTAL_HEIGHT × MUSE_TOTAL_WIDTH × u8
     std::shared_ptr<musevk::ComputeShader> m_apply_deemphasis_and_gamma_algo;
     std::shared_ptr<musevk::ComputeShader> m_copy_y_for_interpolation_algo;
     std::shared_ptr<musevk::ComputeShader> m_resample_field_chroma_h_algo;
@@ -116,7 +131,6 @@ private:
     // adaptive equaliser: small host-writable buffer for taps (updated each frame),
     // and a full-frame device buffer for the EQ output
     std::shared_ptr<musevk::VulkanBuffer> m_equalizer_taps_buffer;     // c_equalizer_num_taps × float
-    std::shared_ptr<musevk::VulkanBuffer> m_equalized_input_buffer;    // MUSE_TOTAL_HEIGHT × MUSE_TOTAL_WIDTH × fp16
 
     // temporary data used for the output of non-linear processing to the de-emphasis filter
     std::shared_ptr<musevk::VulkanBuffer> m_non_linear_processed_buffer; // MUSE_TOTAL_HEIGHT * MUSE_TOTAL_WIDTH

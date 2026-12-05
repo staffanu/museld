@@ -19,7 +19,6 @@ Shaders::Shaders(Logger &log, std::string const &executable_dir, VulkanManager &
   m_vulkan_manager(manager),
   m_equalizer_taps_buffer(make_shared<VulkanBuffer>(manager, Size(c_equalizer_num_taps, 1), sizeof(float),
                                                     vk::BufferUsageFlagBits::eStorageBuffer, eHostWrite)),
-  m_equalized_input_buffer(createMuseBuffer(MUSE_TOTAL_HEIGHT, MUSE_TOTAL_WIDTH)),
   m_non_linear_processed_buffer(createMuseBuffer(MUSE_TOTAL_HEIGHT, MUSE_TOTAL_WIDTH)),
   m_interpolated32_buffer(createMuseBuffer(MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH * 2)),
   m_field_Y_buffer(createMuseBuffer(MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH * 3)),
@@ -129,6 +128,16 @@ Shaders::Shaders(Logger &log, std::string const &executable_dir, VulkanManager &
             "apply_dropout_compensation",
             {eBuffer, eBuffer}, 4,
             VulkanUtil::loadSpirv(executable_dir, "apply_dropout_compensation.comp"), Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT)));
+    m_repair_clicks_find_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
+            "repair_clicks_find",
+            {eBuffer, eBuffer, eBuffer, eBuffer}, sizeof(float) * 5,
+            VulkanUtil::loadSpirv(executable_dir, "repair_clicks_find.comp"), Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT)));
+    m_repair_clicks_apply_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
+            "repair_clicks_apply",
+            {eBuffer, eBuffer, eBuffer, eBuffer}, 0,
+            VulkanUtil::loadSpirv(executable_dir, "repair_clicks_apply.comp"), Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT)));
+    m_click_flags_buffer = make_shared<VulkanBuffer>(m_vulkan_manager, Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT), sizeof(uint8_t),
+                                                     vk::BufferUsageFlagBits::eStorageBuffer, musevk::eHostNone);
     m_apply_deemphasis_and_gamma_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "apply_deemphasis_and_gamma",
             {eBuffer, eBuffer}, 0,
@@ -183,6 +192,7 @@ std::shared_ptr<musevk::VulkanBuffer> Shaders::createMuseBuffer(unsigned int hei
 
 void Shaders::applyEqualizer(CommandBuffer &sq,
                               shared_ptr<musevk::VulkanBuffer> const &video_input,
+                              shared_ptr<musevk::VulkanBuffer> const &output,
                               std::array<float, c_equalizer_num_taps> const &taps,
                               bool active) {
     // The shader uses forward correlation `out[g] = Σ taps[i] · in[g + i − center]`,
@@ -200,12 +210,8 @@ void Shaders::applyEqualizer(CommandBuffer &sq,
         filter_size = 1;
     }
     m_equalizer_taps_buffer->synchronizeHostWrites(sq);
-    m_apply_equalizer_algo->updateBufferDescriptorsInSet(0, {video_input, m_equalized_input_buffer, m_equalizer_taps_buffer});
+    m_apply_equalizer_algo->updateBufferDescriptorsInSet(0, {video_input, output, m_equalizer_taps_buffer});
     sq.enqueueComputeShader<uint32_t>(m_apply_equalizer_algo, {filter_size});
-}
-
-shared_ptr<musevk::VulkanBuffer> Shaders::getEqualizedInputBuffer() const {
-    return m_equalized_input_buffer;
 }
 
 void Shaders::applyRescaleAndDeemphasisAndGamma(
@@ -225,6 +231,23 @@ void Shaders::applyRescaleAndDeemphasisAndGamma(
 
     m_apply_deemphasis_and_gamma_algo->updateBufferDescriptorsInSet(0, {m_non_linear_processed_buffer, buffer});
     sq.enqueueComputeShader<float>(m_apply_deemphasis_and_gamma_algo, {});
+}
+
+void Shaders::repairClicks(CommandBuffer &sq,
+                           shared_ptr<VulkanBuffer> const &raw, shared_ptr<VulkanBuffer> const &next_raw,
+                           shared_ptr<VulkanBuffer> const &prev_raw,
+                           shared_ptr<VulkanBuffer> const &frame, shared_ptr<VulkanBuffer> const &next_frame,
+                           shared_ptr<VulkanBuffer> const &prev_frame, pair<float, float> const &rescale) {
+    // In MUSE levels (the raw baseband through the rescale, before the non-linear step): a
+    // departure of 150 starts a run, a summed departure of 450 is half the
+    // cycle's area of about 900, and 60 is what the same-phase neighbours
+    // of a still stroke stay within (the Top Gun card, 2026-12-05: 68 of its
+    // 70 two-sided clicks of that area found, 1.4 others per frame)
+    constexpr float threshold = 150.f, area = 450.f, agreement = 60.f;
+    m_repair_clicks_find_algo->updateBufferDescriptorsInSet(0, {raw, next_raw, prev_raw, m_click_flags_buffer});
+    sq.enqueueComputeShader<float>(m_repair_clicks_find_algo, {threshold, area, agreement, rescale.first, rescale.second});
+    m_repair_clicks_apply_algo->updateBufferDescriptorsInSet(0, {m_click_flags_buffer, frame, next_frame, prev_frame});
+    sq.enqueueComputeShader<float>(m_repair_clicks_apply_algo, {});
 }
 
 void Shaders::decodeIntraField(CommandBuffer &sq, FieldBufferView &field) {

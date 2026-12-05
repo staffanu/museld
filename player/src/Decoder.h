@@ -90,6 +90,9 @@ public:
         // SDTV: the chroma hue rotation added to the decoder's calibrated
         // demodulation angle, a TV's tint control (--tint, the K and L keys)
         float tint_degrees = 0.0f;
+        // MUSE: replace the demodulator's cycle slips (clicks) from the
+        // same-phase neighbour frames (--no-click-repair turns it off)
+        bool click_repair = true;
     };
 
     // One audio track's output of a field, for the file writer

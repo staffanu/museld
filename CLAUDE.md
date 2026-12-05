@@ -645,6 +645,21 @@ MUSE frame buffer → video/audio split → Vulkan GPU filters →
 HD video + miniaudio
 ```
 
+`MuseDecoder` keeps a ring of five frames and decodes the one two reads behind the newest
+(`c_lookahead`; the audio is held two reads in `m_held_audio` so it stays with its frame, the
+disc code reported is the displayed frame's except for a metadata probe, which gets the frame
+just read; the first two reads of a run report no field and the last two frames of an input
+are never shown, as the SDTV decoder's PAL lookahead does).  The lookahead is for the click
+repair (`shaders/muse/repair_clicks_find.comp` on the frames' raw basebands, which each
+`FrameBuffer` keeps beside its decoded frame as the equaliser's output, and
+`repair_clicks_apply.comp` on the frame buffer; `--no-click-repair`, `DecodeControls::click_repair`):
+a demodulator cycle slip is told from picture by the same-phase frames on either side agreeing
+where the clicked one departs, by the departure's area being one carrier cycle, and by its
+flanks summing to little; the reasoning and the numbers are in the shader's header and
+docs/museld.md.  Judge changes to it by the one-frame departures of the written output from
+its adjacent fields (removed against introduced) on the Top Gun title card, and by the
+regression suite's bit-exactness on the other MUSE clips.
+
 MUSE audio (`muse/AudioDecoder`): the ternary symbols of the audio lines → 25-stage
 deinterleaver → 1350-bit blocks (16-bit sync, 22-bit control word, 16 BCH-coded rows) → DPCM
 channel decoders (`AudioChannelDecoder`, a leaky integrator) → the EFM track's

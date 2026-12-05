@@ -5,16 +5,16 @@
   "--field-interpolation",
   "intra-field"
  ],
- "recorded": "2026-11-21",
- "golden_file": "muse-sony-test-disc-120s.intra-field.e3a9a6102f7a.mkv",
+ "recorded": "2026-12-05",
+ "golden_file": "muse-sony-test-disc-120s.intra-field.7659bd723782.mkv",
  "probe": "ldf MUSE RF at 62.5e6 Hz",
  "video": {
   "width": 1122,
   "height": 1032,
   "pix_fmt": "yuv420p16le",
   "fps": 60.0,
-  "frames": 236,
-  "sha256": "e3a9a6102f7a82c08b507880b3953b11c45e3fc2367dd0983980377664026a64",
+  "frames": 232,
+  "sha256": "7659bd723782d1a8d646c473a391df43772d19e175bc90ca134ca0d717e2c01e",
   "frame_sha": [
    "63166f4dffe3cde0",
    "6658c58fe9b6f9ec",
@@ -247,18 +247,14 @@
    "9f56683de852002a",
    "5b859087474dc862",
    "c9979ae8423547a4",
-   "3b4888ca74ee5d36",
-   "0fb50eb762b9dfbd",
-   "5e8632e2da782467",
-   "1c92e7277381a43a",
-   "91b16df36143142a"
+   "3b4888ca74ee5d36"
   ]
  },
  "audio": {
   "codec": "pcm_s16le",
-  "bytes": 693840,
-  "sha256": "ef70eaf3f59560aae8ec057b1072248e9f5f6906f03618974d20fb6550a4f03c",
-  "judged_sha256": "6dcfe2dcc8a82220af7b6fba35cc567093e6a31e8e671b93e0f5076ebdd1f704"
+  "bytes": 682080,
+  "sha256": "fe5f855cfbb231f97a98014c373552821729537dc84c9b769922eacc8ad3e746",
+  "judged_sha256": "b9b2dfb79c2d44e566a50b403fb18a43425bde27f9a273dc2de675621eebe558"
  },
  "codes": [
   "2431352 MUSE 30 cm CAV; Chapter 3 Frame 3485",
@@ -376,8 +372,6 @@
   "235765358 MUSE 30 cm CAV; Chapter 3 Frame 3597",
   "237848678 MUSE 30 cm CAV; Chapter 3 Frame 3598",
   "239932020 MUSE 30 cm CAV; Chapter 3 Frame 3599",
-  "242015366 MUSE 30 cm CAV; Chapter 3 Frame 3600",
-  "244098710 MUSE 30 cm CAV; Chapter 3 Frame 3601",
-  "246182016 MUSE 30 cm CAV; Chapter 3 Frame 3602"
+  "242015366 MUSE 30 cm CAV; Chapter 3 Frame 3600"
  ]
 }

@@ -66,19 +66,25 @@ MuseDecoder::~MuseDecoder() {
 }
 
 bool MuseDecoder::initialize() {
-    // Always keep the three latest frames (required for motion detection) -- pretend we have three already
-    // The newest frame is always at index 0
-    for (int i = 0; i < 3; i++)
+    // The ring: the displayed frame c_lookahead reads behind the newest, the
+    // three latest up to it for the motion detection -- pretend they are all
+    // there already.  The newest frame is always at index 0
+    m_frame_seek_generation.fill(c_no_frame_yet);
+    m_held_audio.clear();
+    for (int i = 0; i < c_ring_size; i++)
         m_frame_buffers.push_back(
                 new FrameBuffer(m_log, -i,
                                 make_unique<musevk::VulkanBuffer>(
                                         m_manager, musevk::Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT), 2 /* sizeof(float16) */,
+                                        vk::BufferUsageFlagBits::eStorageBuffer, musevk::eHostRead),
+                                make_unique<musevk::VulkanBuffer>(
+                                        m_manager, musevk::Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT), 2 /* sizeof(float16) */,
                                         vk::BufferUsageFlagBits::eStorageBuffer, musevk::eHostRead)));
 
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < c_ring_size; i++)
         for (int parity = 0; parity <= 1; parity++) {
             m_frame_buffers[i]->get_field(parity).set_prev_field(
-                    &m_frame_buffers[parity == 1 ? i : (i + 1) % 3]->get_field(1 - parity));
+                    &m_frame_buffers[parity == 1 ? i : (i + 1) % c_ring_size]->get_field(1 - parity));
         }
 
     m_frame_no = 0;
@@ -278,12 +284,12 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
         // and when the adaptive equaliser is off it degenerates to a 1-tap identity
         // (= a plain float→fp16 conversion of input_vulkan_buffer).  The rest of the
         // muse compute chain consumes fp16, so this is always the first shader stage.
-        m_shaders.applyEqualizer(*m_first_stage_command_buffer, input_vulkan_buffer,
+        m_shaders.applyEqualizer(*m_first_stage_command_buffer, input_vulkan_buffer, frame_buffer->raw(),
                                  m_equalizer.taps(),
                                  m_equalizer.mode() != MuseAdaptiveEqualizer::Mode::eOff);
 
         m_shaders.applyRescaleAndDeemphasisAndGamma(*m_first_stage_command_buffer,
-                                                    m_shaders.getEqualizedInputBuffer(),
+                                                    frame_buffer->raw(),
                                                     input_block->dropout_data,
                                                     frame_buffer->data(),
                                                     m_rescale, dropout_mode);
@@ -297,33 +303,56 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
     // actually decode the second field.  For field 1, the same field will be shown again.
     // Always begin the batch here since it will wait for the first stage semaphore to complete
     // (or it won't be unsignaled)
+    // The displayed frame is c_lookahead reads behind the newest: until that
+    // slot has been read into, at the start of a run, there is nothing to show
+    // (and no audio to deliver, see below), and the call reports no field
+    const int d = c_lookahead;
+    const bool display_slot_read = m_frame_seek_generation[d] != c_no_frame_yet;
+    if (!display_slot_read)
+        out.decoded = false;
+
     m_second_stage_command_buffer->begin();
-    if (decode_video && (m_decode_all_fields || m_field_index == 0)) {
+    if (decode_video && display_slot_read && (m_decode_all_fields || m_field_index == 0)) {
         int decoded_field_index = m_decode_all_fields ? m_field_index : 1;
 
-        out.last_frame_buffer_input_offset = m_frame_buffers[0]->getInputOffset();
-        out.input_samples_per_muse_sample = m_frame_buffers[0]->getInputSamplesPerMuseSample();
+        out.last_frame_buffer_input_offset = m_frame_buffers[d]->getInputOffset();
+        out.input_samples_per_muse_sample = m_frame_buffers[d]->getInputSamplesPerMuseSample();
         out.field_parity = decoded_field_index;
 
-        m_shaders.decodeIntraField(*m_second_stage_command_buffer, m_frame_buffers[0]->get_field(decoded_field_index));
-        auto fields = vector<reference_wrapper<FieldBufferView>>{
-                m_frame_buffers[0]->get_field(decoded_field_index),
-                m_frame_buffers[1 - decoded_field_index]->get_field(1 - decoded_field_index),
-                m_frame_buffers[1]->get_field(decoded_field_index),
-                m_frame_buffers[2 - decoded_field_index]->get_field(1 - decoded_field_index),
-                m_frame_buffers[2]->get_field(decoded_field_index)};
-
-        // The previous frames are this one's temporal neighbours only when
-        // the same seek read them: after a seek (and a position search's
-        // probes, which read frames from all over the disc into the ring)
-        // the first frames are decoded within
-        // themselves.  (A slot not yet read at the start of a run is left as
-        // it always was.)
-        auto other_seek = [this](int slot) {
+        // The frames on either side of the displayed one are its temporal
+        // neighbours only when the same seek read them: after a seek (and a
+        // position search's probes, which read frames from all over the disc
+        // into the ring) the first frames are decoded within themselves.  (A
+        // slot not yet read at the start of a run is left as it always was.)
+        auto other_seek = [this, d](int slot) {
             return m_frame_seek_generation[slot] != c_no_frame_yet
-                   && m_frame_seek_generation[slot] != m_frame_seek_generation[0];
+                   && m_frame_seek_generation[slot] != m_frame_seek_generation[d];
         };
-        const bool neighbours_match = !other_seek(1) && !other_seek(2);
+
+        // The click repair of the displayed frame, before anything reads it:
+        // a sample that departs from both its same-phase neighbours, the
+        // frames read c_lookahead before and after it, where those two agree
+        // (see repair_clicks_find.comp).  Only when the whole ring was read by
+        // the one seek: a slot not yet read holds nothing the test can use
+        bool ring_of_one_seek = true;
+        for (int slot = 0; slot < c_ring_size; slot++)
+            ring_of_one_seek = ring_of_one_seek && m_frame_seek_generation[slot] == m_frame_seek_generation[d];
+        if (controls.click_repair && input_block != nullptr && m_field_index == 0 && ring_of_one_seek) {
+            m_shaders.repairClicks(*m_second_stage_command_buffer,
+                                   m_frame_buffers[d]->raw(), m_frame_buffers[0]->raw(), m_frame_buffers[2 * d]->raw(),
+                                   m_frame_buffers[d]->data(), m_frame_buffers[0]->data(), m_frame_buffers[2 * d]->data(),
+                                   m_rescale);
+        }
+
+        m_shaders.decodeIntraField(*m_second_stage_command_buffer, m_frame_buffers[d]->get_field(decoded_field_index));
+        auto fields = vector<reference_wrapper<FieldBufferView>>{
+                m_frame_buffers[d]->get_field(decoded_field_index),
+                m_frame_buffers[d + 1 - decoded_field_index]->get_field(1 - decoded_field_index),
+                m_frame_buffers[d + 1]->get_field(decoded_field_index),
+                m_frame_buffers[d + 2 - decoded_field_index]->get_field(1 - decoded_field_index),
+                m_frame_buffers[d + 2]->get_field(decoded_field_index)};
+
+        const bool neighbours_match = !other_seek(d + 1) && !other_seek(d + 2);
         if (neighbours_match && m_shaders.decodeInterFrameAndDetectMotion(*m_second_stage_command_buffer, fields, true)) {
             m_log.debug(eVideo, std::format("Field {} inter-frame interpolation success", decoded_field_index));
             m_shaders.combineStillAndMovingParts(*m_second_stage_command_buffer,
@@ -376,15 +405,23 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
             m_audio_decoder.decodeFrame(m_frame_no, m_shaders.getAudioData(), &muse->mode, &count, samples);
             muse->samples.assign(samples, samples + count);
         }
-        const auto &played = efm_audio ? efm : muse;
-        if (played) {
-            out.audio_mode = played->mode;
-            out.audio_sample_count = (int)played->samples.size();
-            std::copy(played->samples.begin(), played->samples.end(), out.audio_samples);
-        }
-        if (both_tracks) {
-            if (muse) out.track_audio.push_back(std::move(*muse));
-            if (efm) out.track_audio.push_back(std::move(*efm));
+        // This read's audio joins the hold; the audio delivered now is the
+        // displayed frame's, decoded c_lookahead reads ago (nothing until the
+        // hold has filled, when nothing is displayed either)
+        m_held_audio.push_back(HeldAudio{std::move(muse), std::move(efm)});
+        if ((int)m_held_audio.size() > c_lookahead) {
+            HeldAudio held = std::move(m_held_audio.front());
+            m_held_audio.pop_front();
+            const auto &played = efm_audio ? held.efm : held.muse;
+            if (played) {
+                out.audio_mode = played->mode;
+                out.audio_sample_count = (int)played->samples.size();
+                std::copy(played->samples.begin(), played->samples.end(), out.audio_samples);
+            }
+            if (both_tracks) {
+                if (held.muse) out.track_audio.push_back(std::move(*held.muse));
+                if (held.efm) out.track_audio.push_back(std::move(*held.efm));
+            }
         }
     }
 
@@ -410,9 +447,13 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
     else
         m_field_index = (m_field_index + 1) % 2;
 
-    out.disc_info = m_frame_buffers[0]->getDiscCode();
-    out.disc_info_input_offset = m_frame_buffers[0]->getInputOffset();
-    out.seek_generation = m_frame_seek_generation[0];
+    // The displayed frame's disc code, c_lookahead frames behind the read.  A
+    // probe reports the frame just read instead: it is what the seek produced,
+    // and waiting for it to move up would multiply the probe's cost
+    const int reported = controls.metadata_only ? 0 : c_lookahead;
+    out.disc_info = m_frame_buffers[reported]->getDiscCode();
+    out.disc_info_input_offset = m_frame_buffers[reported]->getInputOffset();
+    out.seek_generation = m_frame_seek_generation[reported];
 
     return true;
 }

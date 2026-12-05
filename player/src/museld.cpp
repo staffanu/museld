@@ -349,6 +349,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                       bool start_paused,
                       Decoder::FieldInterpolationMode initial_field_interpolation_mode,
                       bool initial_use_3d_comb,
+                      bool initial_click_repair,
                       bool initial_film_mode,
                       Decoder::TemporalNr initial_temporal_nr,
                       bool initial_edge_directed,
@@ -402,6 +403,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
         state.paused_countdown = start_paused ? 5 : 0;
         state.field_interpolation_mode = initial_field_interpolation_mode;
         state.use_3d_comb = initial_use_3d_comb;
+        state.click_repair = initial_click_repair;
         state.film_mode = initial_film_mode;
         state.temporal_nr = initial_temporal_nr;
         state.edge_directed = initial_edge_directed;
@@ -773,6 +775,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                     extra_tracks,
                     signature_writer != nullptr,
                     state.tint_degrees,
+                    state.click_repair,
             };
         };
 
@@ -1793,7 +1796,7 @@ PlayOutcome process_file(Logger &log, const string &executable_dir, PlayerSurfac
                   bool decode_all_fields, bool full_screen, AspectMode aspect_mode, bool full_image, double overscan,
                   bool no_sync, bool no_keys,
                   bool start_paused, Decoder::FieldInterpolationMode field_interpolation_mode,
-                  bool use_3d_comb, bool film_mode, Decoder::TemporalNr temporal_nr, bool edge_directed, Decoder::CxMode cx_mode, Decoder::BlackLevelMode black_level_mode, bool decode_video,
+                  bool use_3d_comb, bool click_repair, bool film_mode, Decoder::TemporalNr temporal_nr, bool edge_directed, Decoder::CxMode cx_mode, Decoder::BlackLevelMode black_level_mode, bool decode_video,
                   DropoutMode dropout_mode,
                   bool decode_audio, AudioTrack audio_track, bool audio_fallback, bool benchmark_shaders,
                   MuseAdaptiveEqualizer::Mode eq_mode, float eq_alpha,
@@ -2059,7 +2062,7 @@ PlayOutcome process_file(Logger &log, const string &executable_dir, PlayerSurfac
         switched = runPlayer(log, manager, *decoder, reader_controls, window, full_screen, no_keys, aspect_mode, picture_format,
                   full_image, overscan,
                   start_paused,
-                  field_interpolation_mode, use_3d_comb, film_mode, temporal_nr, edge_directed, cx_mode, black_level_mode, tint_degrees, dropout_mode, audio_track, audio_fallback,
+                  field_interpolation_mode, use_3d_comb, click_repair, film_mode, temporal_nr, edge_directed, cx_mode, black_level_mode, tint_degrees, dropout_mode, audio_track, audio_fallback,
                   std::is_same<InputBlock, MuseInputBlock>::value,
                   saved_state, input_name, given, carried, settings_at_end, open_next,
                   benchmark_shaders,
@@ -2199,6 +2202,7 @@ int main(int argc, char *argv[]) {
     bool start_paused = false;
     auto field_interpolation_mode = Decoder::FieldInterpolationMode::eNormal;
     bool use_3d_comb = true;
+    bool click_repair = true;
     Decoder::TemporalNr temporal_nr = Decoder::TemporalNr::eOff;
     bool edge_directed = true;
     bool film_mode = true;
@@ -2397,6 +2401,9 @@ int main(int argc, char *argv[]) {
         else if (name == "intra-field") field_interpolation_mode = Decoder::FieldInterpolationMode::eForceIntraField;
         else if (name == "inter-frame") field_interpolation_mode = Decoder::FieldInterpolationMode::eForceInterFrame;
         else throw std::runtime_error(std::format("Unknown --field-interpolation {} (expected normal|intra-field|inter-frame)", name));
+    });
+    options.flag("--no-click-repair", "MUSE: leave the demodulator's cycle slips (clicks) unrepaired", [&] () -> void {
+        click_repair = false;
     });
     options.flag("--no-3d-comb", "NTSC: start with the temporal Y/C separation off, as key 4", [&] () -> void {
         use_3d_comb = false;
@@ -3012,7 +3019,7 @@ int main(int argc, char *argv[]) {
                                     efm_adaptive_filter_size, muse_output_filename, standard);
                     };
                     outcome = process_file<SdtvInputBlock>(log, executable_dir, surface, saved_state, name, make_reader, watch_type, &standard, decode_all_fields,
-                                                 full_screen, aspect_mode, full_image, overscan, no_sync, no_keys, start_paused, field_interpolation_mode, use_3d_comb, film_mode, temporal_nr, edge_directed, cx_mode, black_level_mode, decode_video, dropout_mode, decode_audio,
+                                                 full_screen, aspect_mode, full_image, overscan, no_sync, no_keys, start_paused, field_interpolation_mode, use_3d_comb, click_repair, film_mode, temporal_nr, edge_directed, cx_mode, black_level_mode, decode_video, dropout_mode, decode_audio,
                                                  audio_track, audio_fallback,
                                                  benchmark_shaders, eq_mode, eq_alpha, tint_degrees, saturation, output_filename, write_preset, write_audio, video_out,
                                  subtitle_setup,
@@ -3027,7 +3034,7 @@ int main(int argc, char *argv[]) {
                                 log, std::move(input), initial_seek_seconds, muse_output_filename);
                     };
                     outcome = process_file<MuseInputBlock>(log, executable_dir, surface, saved_state, name, make_reader, std::nullopt, nullptr, decode_all_fields,
-                                 full_screen, aspect_mode, full_image, overscan, no_sync, no_keys, start_paused, field_interpolation_mode, use_3d_comb, film_mode, temporal_nr, edge_directed, cx_mode, black_level_mode, decode_video, dropout_mode, decode_audio,
+                                 full_screen, aspect_mode, full_image, overscan, no_sync, no_keys, start_paused, field_interpolation_mode, use_3d_comb, click_repair, film_mode, temporal_nr, edge_directed, cx_mode, black_level_mode, decode_video, dropout_mode, decode_audio,
                                  audio_track, audio_fallback, benchmark_shaders, eq_mode, eq_alpha, tint_degrees, saturation, output_filename, write_preset, write_audio, video_out,
                                  subtitle_setup,
                                  export_frame_filename, export_frame_after_seconds, write_duration_seconds,
@@ -3044,7 +3051,7 @@ int main(int argc, char *argv[]) {
                                 audio_track == AudioTrack::eEfm, efm_adaptive_filter_size, muse_output_filename);
                     };
                     outcome = process_file<MuseInputBlock>(log, executable_dir, surface, saved_state, name, make_reader, watch_type, nullptr, decode_all_fields,
-                                 full_screen, aspect_mode, full_image, overscan, no_sync, no_keys, start_paused, field_interpolation_mode, use_3d_comb, film_mode, temporal_nr, edge_directed, cx_mode, black_level_mode, decode_video, dropout_mode, decode_audio,
+                                 full_screen, aspect_mode, full_image, overscan, no_sync, no_keys, start_paused, field_interpolation_mode, use_3d_comb, click_repair, film_mode, temporal_nr, edge_directed, cx_mode, black_level_mode, decode_video, dropout_mode, decode_audio,
                                  audio_track, audio_fallback, benchmark_shaders, eq_mode, eq_alpha, tint_degrees, saturation, output_filename, write_preset, write_audio, video_out,
                                  subtitle_setup,
                                  export_frame_filename, export_frame_after_seconds, write_duration_seconds,

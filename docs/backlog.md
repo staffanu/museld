@@ -16,44 +16,6 @@ Last revised 2026-11-23.
   no new formats or level work, remove when nothing needs it.
 ## Picture quality
 
-- **MUSE impulse noise (FM clicks) concealment.**  White-on-black titles on a weak-carrier
-  capture (a Top Gun side from an HLD-X9, 2026-11-19) show black breaks across the white strokes:
-  one- or two-sample impulses of either polarity in the demodulated baseband, about 40 per frame
-  in the picture (250 ppm of the samples), the negative ones mostly on white, where the disc MTF
-  leaves the least carrier.  They are the demodulator's cycle slips, not dropouts: the carrier
-  envelope collapses for a single sample (2% of the neighbouring lines' level) and is back
-  within three, which the dropout detector's 9-sample box sees as 60-97%, and a narrower box
-  cannot be used, since the emphasised signal's own edges drive the sidebands out of the band
-  and take the single-sample envelope just as low at one position in a hundred, in every frame.
-  What separates a click is that it is not repeatable: the same-phase frames before and after
-  agree (they register to 0.04 of a sample) and the clicked one differs, and on a static stroke
-  the lines above and below agree too.  So the place is after demodulation, in the decode: a
-  sample that departs from both its same-phase temporal neighbours while they agree, or from
-  the vertical neighbours of a still stroke, replaced by them; the intra path, which is where it
-  is most visible, has only the vertical option.  The measurement recipe: `--write-muse16` of
-  the stretch, each line against the same line two frames on either side, runs of two or more
-  samples off by half the black-white span, and the shift of the line against those neighbours
-  by cross-correlation (none here).  Other discs show the same distortion; to be judged against
-  the Sony MUSE decoder's picture of them first.
-  Measured 2026-12-05 on 100 s of the same side from the text card (`--write-muse16`, the
-  decoder's rescale, non-linear, de-emphasis and gamma redone in numpy so the comparison is in
-  the frame buffer's own domain): the clicks are one or two samples wide there, mostly 60-140
-  levels of the 223 range (the gamma's clip at 16 and 239 hides the rest of their amplitude),
-  ten to fifty per frame on the card at the amplitude of a visible break, clustering by frame
-  as the carrier's weak stretches do, never repeating at a position.  The strokes of that text
-  are one sample wide on the 16.2 MHz grid, and the card is film: its weave moves them by
-  fractions of a sample, which at that scale changes a sample by 60-110 levels between
-  same-phase frames some fifty times per frame on a static card.  So a one-sided comparison
-  with frame N-2 cannot tell a click from the stroke's own change, and every rule tried for
-  deciding which of the two frames holds the click (closeness to frame N-1 at the sample or
-  interpolated, the vertical neighbours, the sign) came out at chance.  The two-sided test
-  (frames N-2 and N+2 agree within 12 levels, N departs from both) is clean, and it is the
-  only clean one found; it needs frame N+2, that is a two-frame lookahead in the MUSE
-  decoder -- a five-frame ring, the audio held two frames as the SDTV decoder's TrackFifo
-  holds it for PAL, 67 ms more latency -- with the repair (the agreeing neighbours' value) run
-  on frame N-2 once N is in, before N-2 is decoded, so the inter-frame path profits too.  The
-  other route, a single-sample envelope detector at the demodulator, is the one the
-  2026-11-19 look rejected and was not retried.
 - **Noise reduction, spatial.**  The temporal NR (`--nr`, key 6, 2026-11-11) averages still parts
   only; moving parts and PAL's 2.4x noise on them would need a spatial or motion-compensated
   stage, which is a different order of work.
@@ -113,6 +75,37 @@ Last revised 2026-11-23.
 
 ## Done since this list was started
 
+- 2026-12-05: MUSE click repair (commit on this date).  The 2026-11-19 item: white-on-black
+  titles on a weak-carrier capture (a Top Gun side from an HLD-X9) showed black breaks across
+  the strokes, one- or two-sample impulses of either polarity from the demodulator's cycle
+  slips, not dropouts.  Measured on 100 s of that side from the text card with
+  `--write-muse16` and the decoder's rescale, non-linear step, de-emphasis and gamma redone in
+  numpy: the strokes are one sample wide on the 16.2 MHz grid and the card is film, whose
+  weave changes a stroke's sample by 60-110 levels between same-phase frames some fifty times
+  per frame, and on 2:3 pulldown the same-phase neighbours N-2 and N+2 are often the same film
+  frame while N is the other, so of the two-sided departures in the frame buffer's domain only
+  one in twenty was a click by the output's own verdict, and a one-sided comparison with N-2 was
+  at chance on which frame held the click (every third opinion tried -- frame N-1 at the sample
+  or interpolated, the vertical neighbours, the sign -- was too).  What separates the slip is
+  its area: a fixed step of the phase is an impulse of fixed area in the baseband, about 900
+  raw units, where a moved stroke's departure alternates in sign and sums to nothing (438 of
+  520 two-sided departures under 100, 65 between 800 and 1000, none between); only the raw
+  baseband keeps it, the non-linear step and the gamma's clip taking it away.  So the decoder
+  now keeps five frames and shows the one two reads behind (the audio held with it, as the SDTV
+  decoder does for PAL; 67 ms more latency), each `FrameBuffer` keeps the equaliser's output
+  beside the decoded frame, and `repair_clicks_find.comp` flags a run of at most three samples
+  departing from the agreeing neighbours' mean by 150 levels whose area over the run and a
+  sample either side exceeds 450 and whose three-sample flanks sum to under 150 (a feature a
+  film frame carries for its two video frames departs along its width and fails that), and
+  `repair_clicks_apply.comp` replaces the de-emphasis filter's reach around it by the
+  neighbours' mean.  On the card: 61 of its 70 raw-domain clicks found, the written output's
+  one-frame departures from the adjacent fields (over 60 levels, the fields agreeing within 26)
+  3822 removed against 1158 introduced over 3 s, the latter where the repaired stroke is the
+  neighbours' rather than the frame's own; jp-muse 0.3 events per frame (4.9 without the flank
+  test), Ursa Minor Blue 0.1.  The regression suite's MUSE renders are two frames shorter and
+  Ursa Minor Blue's differ where its own few clicks are repaired; the NTSC and PAL renders are
+  identical.  Not measured on the Apple TV (the NAS was unreachable that evening): two light
+  passes per frame on the A10X's shared queue.
 - 2026-11-23: the SDTV sync pass refuses a pulse found in an RF dropout.  A burst of carrier
   collapse had the slicer crossing its levels in the demodulated noise, and the false pulses
   chained onto the lattice pulled it off the grid: a clean PAL capture with the RF replaced by
