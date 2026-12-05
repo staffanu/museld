@@ -35,6 +35,25 @@ Last revised 2026-11-23.
   samples off by half the black-white span, and the shift of the line against those neighbours
   by cross-correlation (none here).  Other discs show the same distortion; to be judged against
   the Sony MUSE decoder's picture of them first.
+  Measured 2026-12-05 on 100 s of the same side from the text card (`--write-muse16`, the
+  decoder's rescale, non-linear, de-emphasis and gamma redone in numpy so the comparison is in
+  the frame buffer's own domain): the clicks are one or two samples wide there, mostly 60-140
+  levels of the 223 range (the gamma's clip at 16 and 239 hides the rest of their amplitude),
+  ten to fifty per frame on the card at the amplitude of a visible break, clustering by frame
+  as the carrier's weak stretches do, never repeating at a position.  The strokes of that text
+  are one sample wide on the 16.2 MHz grid, and the card is film: its weave moves them by
+  fractions of a sample, which at that scale changes a sample by 60-110 levels between
+  same-phase frames some fifty times per frame on a static card.  So a one-sided comparison
+  with frame N-2 cannot tell a click from the stroke's own change, and every rule tried for
+  deciding which of the two frames holds the click (closeness to frame N-1 at the sample or
+  interpolated, the vertical neighbours, the sign) came out at chance.  The two-sided test
+  (frames N-2 and N+2 agree within 12 levels, N departs from both) is clean, and it is the
+  only clean one found; it needs frame N+2, that is a two-frame lookahead in the MUSE
+  decoder -- a five-frame ring, the audio held two frames as the SDTV decoder's TrackFifo
+  holds it for PAL, 67 ms more latency -- with the repair (the agreeing neighbours' value) run
+  on frame N-2 once N is in, before N-2 is decoded, so the inter-frame path profits too.  The
+  other route, a single-sample envelope detector at the demodulator, is the one the
+  2026-11-19 look rejected and was not retried.
 - **Noise reduction, spatial.**  The temporal NR (`--nr`, key 6, 2026-11-11) averages still parts
   only; moving parts and PAL's 2.4x noise on them would need a spatial or motion-compensated
   stage, which is a different order of work.
