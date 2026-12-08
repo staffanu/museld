@@ -104,8 +104,10 @@ Last revised 2026-11-23.
   neighbours' rather than the frame's own; jp-muse 0.3 events per frame (4.9 without the flank
   test), Ursa Minor Blue 0.1.  The regression suite's MUSE renders are two frames shorter and
   Ursa Minor Blue's differ where its own few clicks are repaired; the NTSC and PAL renders are
-  identical.  Not measured on the Apple TV (the NAS was unreachable that evening): two light
-  passes per frame on the A10X's shared queue.
+  identical.  On the 2017 Apple TV (2026-12-08, Ursa Minor Blue from the NAS, the GPU
+  timeline over 50 s with the repair on and with `--no-click-repair`): the second decoder
+  stage's GPU time went from 6.2 to 6.4 ms per field, 12 ms more per second on the A10X's
+  shared queue, which stayed at 82-83 % busy either way; the audio clean in both runs.
 - 2026-11-23: the SDTV sync pass refuses a pulse found in an RF dropout.  A burst of carrier
   collapse had the slicer crossing its levels in the demodulated noise, and the false pulses
   chained onto the lattice pulled it off the grid: a clean PAL capture with the RF replaced by
