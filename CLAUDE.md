@@ -682,7 +682,7 @@ lead-out from the programme (not the PF bit, which marks the TOC frames only), t
 CADR and FADR2 announce the side's chapter count and the programme's last frame
 (`chapterCount()`, `lastFrameNumber()`), FADR2 counts the frame within the chapter or the
 lead-out elsewhere, and its picture stop bit (ST, on the programme track) `pictureStop()`
-reads; no disc at hand sets it (the Sony test disc scanned whole but for 516-1395 s).  The TOC
+reads; no disc at hand sets it (the Sony test disc scanned whole, 2026-12-11).  The TOC
 frames themselves (PF set, earlier in the lead-in) are not parsed; a parser would collect them.
 
 **NTSC path:**
