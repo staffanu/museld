@@ -677,8 +677,13 @@ erased; `reset()` forgets the bit stream at a seek (the deinterleaver held the p
 place's bits, a burst of noise at every search landing, 2026-11-17); an unrecognized control
 word keeps the mode in use.  `--log A3` prints the samples concealed per second.  The disc
 code on line 564 (`FrameBuffer::processDiscCode`, `DiscCode`) is the standard's control
-address signal, whose picture stop bit (ST, the first of FADR2) `pictureStop()` reads; no disc
-at hand sets it.
+address signal (the field table in `DiscCode.h`): the track type in FADR1 tells the lead-in and
+lead-out from the programme (not the PF bit, which marks the TOC frames only), the lead-in's
+CADR and FADR2 announce the side's chapter count and the programme's last frame
+(`chapterCount()`, `lastFrameNumber()`), FADR2 counts the frame within the chapter or the
+lead-out elsewhere, and its picture stop bit (ST, on the programme track) `pictureStop()`
+reads; no disc at hand sets it (the Sony test disc scanned whole but for 516-1395 s).  The TOC
+frames themselves (PF set, earlier in the lead-in) are not parsed; a parser would collect them.
 
 **NTSC path:**
 ```

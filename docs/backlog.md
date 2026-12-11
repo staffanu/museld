@@ -99,6 +99,17 @@ Last revised 2026-11-23.
   disc's 120 s clip sets it.  Still unknown: the audio format field (bits 1-6, the standard's
   annex D), the TOC's format (annex A; the patent EP 0 532 277 remains the source) and video bit
   27.  The regression suite's MUSE renders are identical.
+  Later that day, with the Sony test disc's capture whole on the NAS: no picture stop in
+  chapters 0-8 and the last 16 s (the scan broke when the NAS dropped off the network); the
+  capture starts on the lead-in's tail, and Hioki's table names what it carries: the track
+  type in FADR1 (00 lead-in, 01 programme, 11 lead-out; the PF bit marks the TOC frames only),
+  TCN the side's chapter count and LFN the programme's last frame on the lead-in (18 and
+  42239 there, chapters 0-17, the programme ending on 42239), UFN all ones on the lead-in's
+  last frame, CFN from 0 at each chapter and at the lead-out, TA for a TOC present.  DiscCode
+  reads the track type for lead-in, lead-out, chapter and time (the pre-roll wrap rule went),
+  shows the lead-in's announcement and the lead-out's frame, and exposes the chapter count,
+  last frame and frame within the chapter for a later use; the unit test holds the measured
+  words.  The TOC frames are left for a parser.  Regression identical.
 - 2026-12-05: MUSE click repair (commit on this date).  The 2026-11-19 item: white-on-black
   titles on a weak-carrier capture (a Top Gun side from an HLD-X9) showed black breaks across
   the strokes, one- or two-sample impulses of either polarity from the demodulator's cycle

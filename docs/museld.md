@@ -708,10 +708,12 @@ copy guard and 22 the video disc mark, and in the video control data bit 19 mark
 as non-standard, 25 the copy guard and 26 the video disc.  Line 564 carries the standard's
 control address signal, museld's disc code: the track type (lead-in, programme, lead-out),
 the chapter, the frame number (CLV like CAV, the disc's time being that number at 30 frames a
-second) and a picture stop bit, which museld honours as it does the CAV picture stop of an NTSC
-disc (no disc at hand sets it).  The table of
-contents on the lead-in is the standard's annex A, known here only from the patent in the
-references.
+second; the lead-in's last frames count up to the programme's frame 0 from below), the frame
+within the chapter, and a picture stop bit, which museld honours as it does the CAV picture
+stop of an NTSC disc (no disc at hand sets it).  The lead-in's frames announce the side
+instead of a position, its chapter count and the programme's last frame number, which the
+disc code display shows there.  The table of contents, further into the lead-in, is the
+standard's annex A, known here only from the patent in the references, and not read yet.
 
 ### Data flow — NTSC
 
