@@ -41,6 +41,12 @@ public:
 private:
     static std::vector<std::pair<float, float>> defaultSymbolLocations();
     static AudioMode detectModeFromControlData(uint32_t control_data);
+    // Bit k (1..22, the first bit sent) of a 22-bit control code as the
+    // decoder holds it, the first bit the top one
+    static bool controlBit(uint32_t control_data, int k) { return (control_data >> (22 - k)) & 1; }
+    // The row code the control code asks for, unless MUSELD_MUSE_AUDIO_BCH
+    // (disc, broadcast) forces one
+    BchDecoder &rowDecoder();
 
     static const std::vector<std::pair<float, float>> c_default_symbol_locations;
     static const int c_deinterleave_stages = 25;
@@ -63,7 +69,18 @@ private:
     uint32_t m_active_control_signal; // 22 bits used
     AudioMode m_active_audio_mode;
 
-    BchDecoder m_bch_decoder;
+    // The rows of the bit-interleave matrix are coded with the broadcast
+    // standard's (82,74) SEC-DED BCH (BO.786) or, when bit 17 of the control
+    // code says so, the Hi-Vision LD standard's (82,67) DEC-TED shortening of
+    // the same field's BCH(127,113) with the parity bit (EIAJ CP-3303, as
+    // summarised by Hioki in the ITE journal 48(3), 1994: disc errors come in
+    // bursts; the row's audio and range columns are the same in both, the
+    // independent data narrower).  Every disc sets the bit, and an LD row is
+    // a valid broadcast codeword as well (the disc code's generator has the
+    // broadcast one's as a factor), so the broadcast decoder reads a disc
+    // with single-error correction only.
+    BchDecoder m_bch_decoder_broadcast;
+    BchDecoder m_bch_decoder_disc;
     BchDecoder m_range_bch_decoder;
 
     AModeChannelDecoder aModeChannel1Decoder;

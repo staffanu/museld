@@ -32,20 +32,33 @@ const array<bool, 16> AudioDecoder::c_sync_pattern = {
 };
 
 AudioMode AudioDecoder::detectModeFromControlData(uint32_t control_data) {
-    // I found no documentation whatsoever for the control signal, so this is just a table of
-    // what I have seen in examples.  There is probably more information than just the MODE A/B
-    // designation.
-    switch (control_data) {
-        case 0b0110010000000010100001:
-        case 0b0110011001000010101001:
-        case 0b0110010000000010100011: // Cliffhanger
+    // Bits 1-6 of the control code are the audio format (the Hi-Vision LD
+    // standard's annex D, which is not at hand: the two values below are
+    // the ones seen on discs); the rest of the word is read in rowDecoder
+    // and logged.  Observed whole words: 0110010000000010100001 and
+    // 0110011001000010101001 (mode A), 1001100000000010100011 (mode A,
+    // Cliffhanger, copy-guarded), 1001100000000010100001 and
+    // 1001100000000010100011 (mode B)
+    switch (control_data >> 16) {
+        case 0b011001:
             return MODE_A;
-        case 0b1001100000000010100011:
-        case 0b1001100000000010100001:
+        case 0b100110:
             return MODE_B;
         default:
             return MODE_UNKNOWN;
     }
+}
+
+BchDecoder &AudioDecoder::rowDecoder() {
+    static const char *forced = getenv("MUSELD_MUSE_AUDIO_BCH");
+    if (forced != nullptr && forced == string("broadcast"))
+        return m_bch_decoder_broadcast;
+    if (forced != nullptr && forced == string("disc"))
+        return m_bch_decoder_disc;
+    // Bit 17: the error-correction enhanced mode.  Until the first control
+    // code is read the disc's, which every disc uses
+    return m_active_control_signal == 0 || controlBit(m_active_control_signal, 17) ? m_bch_decoder_disc
+                                                                                     : m_bch_decoder_broadcast;
 }
 
 vector<pair<float, float>> AudioDecoder::defaultSymbolLocations() {
@@ -69,7 +82,8 @@ AudioDecoder::AudioDecoder(Logger &log)
   m_control_signals(),
   m_active_control_signal(0),
   m_active_audio_mode(MODE_UNKNOWN),
-  m_bch_decoder(82, 137, true), // prim poly = x^7+x^3+1; all the specs say MUSE uses a SEC-DED code, but it is in fact DEC-TED
+  m_bch_decoder_broadcast(82, 137, false), // prim poly = x^7+x^3+1; generator (x^7+x^3+1)(x+1)
+  m_bch_decoder_disc(82, 137, true), // the same field; generator (x^7+x^3+1)(x^7+x^3+x^2+x+1)(x+1)
   m_range_bch_decoder(7, 11, false), // prim poly = x^3+x+1
   aModeChannel1Decoder(1),
   aModeChannel2Decoder(2),
@@ -110,8 +124,8 @@ void AudioDecoder::decodeFrame(int frame_no,
             ss << "(" << (int)m_symbol_locations[i].first << ", " << (int)m_symbol_locations[i].second << ") ";
         m_log.debug(eAudio, ss.str());
 
-        m_bch_decoder.printStatistics(m_log, "Audio BchDecoder");
-        m_bch_decoder.resetStatistics();
+        rowDecoder().printStatistics(m_log, "Audio BchDecoder");
+        rowDecoder().resetStatistics();
         m_range_bch_decoder.printStatistics(m_log, "Range bits BchDecoder");
         m_range_bch_decoder.resetStatistics();
     }
@@ -244,7 +258,14 @@ void AudioDecoder::decodeFrame(int frame_no,
             })->first;
             if (majority != m_active_control_signal) {
                 m_active_control_signal = majority;
-                m_log.info(eAudio, std::format("audio control signal now: {}", bitset<22>(m_active_control_signal).to_string()));
+                // The named bits are the Hi-Vision LD standard's (Hioki 1994,
+                // table 3); 7-11 and 18-20 are undefined there
+                m_log.info(eAudio, std::format("audio control signal now: {} (format {}, data suppression {}, "
+                                               "audio output suppression {}, error-correction enhanced mode {}, "
+                                               "copy guard {}, video disc {})",
+                                               bitset<22>(majority).to_string(), bitset<6>(majority >> 16).to_string(),
+                                               controlBit(majority, 15), controlBit(majority, 16), controlBit(majority, 17),
+                                               controlBit(majority, 21), controlBit(majority, 22)));
                 // A control word the table does not know keeps the mode in
                 // use: a bit error in the word (the vote is over sixteen of
                 // them, but a burst of errors turns it) switched the mode
@@ -270,7 +291,7 @@ void AudioDecoder::decodeFrame(int frame_no,
 
             bool row_ok[16];
             for (int i = 0; i < 16; i++) {
-                row_ok[i] = m_bch_decoder.decode(deinterleave_matrix[i]);
+                row_ok[i] = rowDecoder().decode(deinterleave_matrix[i]);
                 if (!row_ok[i])
                     m_rows_uncorrectable++;
                 row_ok[i] = row_ok[i] && block_in_sync;

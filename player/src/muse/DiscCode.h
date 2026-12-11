@@ -23,9 +23,11 @@ public:
     std::optional<int> frameNumber() const override;
     std::optional<bool> isClv() const override { return df(); }
     bool isLeadIn() const override { return pf(); }
-    // The MUSE disc code has a picture stop bit (ST in FADR2, EP 0 532 277),
-    // but its bit position is only given in the patent's drawing; until a
-    // disc with stops turns up it stays unread.
+    // ST, the first bit of FADR2 on the programme track (EIAJ CP-3303 as
+    // summarised by Hioki, ITE journal 48(3), 1994; EP 0 532 277 has it in
+    // a drawing only): the player may switch to a still here, by the
+    // standard's annex C.  No disc at hand sets it (checked 2026-12-11).
+    bool pictureStop() const override { return !pf() && (m_fadr2 & 0x80000); }
 
 private:
     int m_mode;

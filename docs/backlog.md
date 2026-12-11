@@ -75,6 +75,30 @@ Last revised 2026-11-23.
 
 ## Done since this list was started
 
+- 2026-12-11: the README's "LD MUSE vs BS MUSE" question answered.  The Hi-Vision LD standard is
+  EIAJ CP-3303 (1991, withdrawn 2004-09, based on the LaserVision CP-3302); its author's summary
+  (Hioki, ITE journal 48(3) 1994, free on J-STAGE) says the disc records the broadcast signal
+  with its emphasis as is (FM, 12.5 MHz carrier at level 128, 3.8 MHz deviation over 16-239, a
+  2.278 MHz pilot at -31 dB for the player's TBC, EFM audio at -28 dB optional), and differs in
+  the audio's row code -- a shortened (82,67) DEC-TED BCH over the same field instead of the
+  broadcast's (82,74) SEC-DED, because disc errors are bursty: what AudioDecoder had found
+  empirically ("all the specs say SEC-DED, but it is in fact DEC-TED") -- chosen by bit 17 of
+  the audio control code, whose bits 15 (data suppression), 16 (audio output suppression), 21
+  (copy guard) and 22 (video disc) are defined too, and in the video control bits 19 (non-standard
+  source), 25 (copy guard) and 26 (video disc), all set on every disc scanned (bit 27, undefined
+  there, is set as well on all three).  The decoder now picks the row code by bit 17 and logs the
+  named bits; `MUSELD_MUSE_AUDIO_BCH=disc|broadcast` forces one.  Tested on discs, since a
+  disc row is a valid broadcast codeword (the disc generator has the broadcast one as a factor):
+  the broadcast decoder on Ursa Minor Blue's clip gives the same audio but 162 samples around the
+  one row with two errors, on 30 s of the Top Gun x9 excerpt 8874 concealed samples against 7612
+  (922 uncorrectable rows against 712; the weak code also miscorrects triple errors it cannot see);
+  a unit test encodes rows with both generators and checks one error corrected by both, two by the
+  disc decoder only.  The disc code's picture stop bit is now read (ST, the first bit of FADR2 on
+  the programme track; the universal frame number's 17 bits and the track type in FADR1's bits
+  2-3 confirm the reader); none of Ursa Minor Blue, jp-muse, 100 s of Top Gun or the Sony test
+  disc's 120 s clip sets it.  Still unknown: the audio format field (bits 1-6, the standard's
+  annex D), the TOC's format (annex A; the patent EP 0 532 277 remains the source) and video bit
+  27.  The regression suite's MUSE renders are identical.
 - 2026-12-05: MUSE click repair (commit on this date).  The 2026-11-19 item: white-on-black
   titles on a weak-carrier capture (a Top Gun side from an HLD-X9) showed black breaks across
   the strokes, one- or two-sample impulses of either polarity from the demodulator's cycle

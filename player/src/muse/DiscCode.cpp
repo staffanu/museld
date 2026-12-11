@@ -23,6 +23,8 @@ std::vector<std::string> DiscCode::asStrings() const {
         disc_code_string2 += std::format("Time {}:{:02}:{:02} ", s / 3600, s % 3600 / 60, s % 60);
     }
     disc_code_string2 += std::format("Frame {}", frame());
+    if (pictureStop())
+        disc_code_string2 += " Stop";
 
     return {disc_code_string1, disc_code_string2};
 }

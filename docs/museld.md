@@ -761,7 +761,18 @@ DTS: EFM stereo samples → DTS sync detection → byte stream → libavcodec dc
   always zero on every disc tested, so the decoder does not use them. Initial experiments with
   decoder-side motion estimation gained nothing over the still/moving decision.
 - **Direct USB input**: Currently requires an external capture program writing to a pipe or a FIFO (e.g., picostream).
-- **LD MUSE vs BS MUSE**: Available documentation describes the satellite broadcasting standard. MUSE decoders have separate inputs for the two signals, so presumably there is some difference, but it is unknown what it is.
+- **LD MUSE vs BS MUSE**: the Hi-Vision LD standard (EIAJ CP-3303, withdrawn 2004; its author's
+  summary in the ITE journal, see the references) records the broadcast MUSE signal unchanged,
+  emphasis included, FM on a 12.5 MHz carrier with 3.8 MHz deviation, a 2.278 MHz pilot for the
+  player's time-base corrector and an optional EFM track below it.  What differs is around the
+  picture: the audio rows are coded with a stronger BCH ((82,67), two errors corrected, chosen
+  by bit 17 of the audio control code, which every disc sets; the broadcast's (82,74) corrects one),
+  control bits mark a video disc and its copy guard, and line 564 carries the disc code.  museld
+  reads bit 17 and decodes either code (`MUSELD_MUSE_AUDIO_BCH=disc|broadcast` forces one); the
+  broadcast code has only been exercised on discs, whose rows it also decodes (with one error
+  corrected instead of two), since no off-air MUSE capture exists to test it on.  The audio
+  format field of the control code (bits 1-6) is in the standard's annex D, which is not at hand:
+  the decoder knows the two values discs use.
 - **Subtitle OCR** (experimental; see the option section above):
   - The full release packages include ONNX Runtime but not the PP-OCR models, which have to be downloaded separately (see above); the minimal packages are built without OCR (see docs/packaging.md).
   - `--ocr-translate` speaks plain HTTP only; hosted TLS endpoints would need an OpenSSL-enabled cpp-httplib build.
@@ -779,6 +790,7 @@ DTS: EFM stereo samples → DTS sync detection → byte stream → libavcodec dc
 - *A method of moving area-detection technique in a muse decoder*, Yoshinori Izumi, Seiichi Gohshi, Yuichi Ninomiya, 1993
 - ITU-R BO.786, *MUSE system for HDTV broadcasting-satellite services*, 1992
 - EP0532277A2, *Method of recording information on video disk* (Disc Code / TOC)
+- Toshiaki Hioki, *ハイビジョンLD (MUSE方式ハイビジョンビデオディスク) 規格* (the Hi-Vision LD standard, EIAJ CP-3303), ITE Journal 48(3), 1994, https://doi.org/10.3169/itej1978.48.283 (free): the disc's FM parameters, the audio's enhanced error correction, the disc-specific control bits and the line-564 disc code
 
 ## Author and License
 

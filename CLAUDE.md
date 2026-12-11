@@ -663,11 +663,22 @@ regression suite's bit-exactness on the other MUSE clips.
 MUSE audio (`muse/AudioDecoder`): the ternary symbols of the audio lines → 25-stage
 deinterleaver → 1350-bit blocks (16-bit sync, 22-bit control word, 16 BCH-coded rows) → DPCM
 channel decoders (`AudioChannelDecoder`, a leaky integrator) → the EFM track's
-`ErasureConcealer` (AR model), one per channel pair.  A sample whose row or range word is
+`ErasureConcealer` (AR model), one per channel pair.  The rows are the broadcast standard's
+(82,74) SEC-DED code (BO.786) or, when bit 17 of the control word says so, the Hi-Vision LD
+standard's (82,67) DEC-TED (EIAJ CP-3303, Hioki's 1994 ITE journal summary in the references of
+docs/museld.md; every disc sets the bit, and a disc row is a valid broadcast codeword too, so
+`MUSELD_MUSE_AUDIO_BCH=broadcast` reads a disc with single-error correction: the way the
+broadcast path was tested, 2026-12-11, no off-air capture existing).  The control word's bits
+1-6 are the audio format (the two values seen choose mode A/B; the standard's annex D is not at
+hand), 15 data suppression, 16 audio output suppression, 21 copy guard, 22 video disc; `--log A3`
+prints them when the word changes.  A sample whose row or range word is
 uncorrectable, or whose block lacks its sync pattern, is a zero-delta prediction flagged as
 erased; `reset()` forgets the bit stream at a seek (the deinterleaver held the previous
 place's bits, a burst of noise at every search landing, 2026-11-17); an unrecognized control
-word keeps the mode in use.  `--log A3` prints the samples concealed per second.
+word keeps the mode in use.  `--log A3` prints the samples concealed per second.  The disc
+code on line 564 (`FrameBuffer::processDiscCode`, `DiscCode`) is the standard's control
+address signal, whose picture stop bit (ST, the first of FADR2) `pictureStop()` reads; no disc
+at hand sets it.
 
 **NTSC path:**
 ```
