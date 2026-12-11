@@ -682,10 +682,36 @@ The MUSE audio (the ternary data on the audio lines, deinterleaved, BCH-correcte
 DPCM-decoded, two channels in mode B or four in mode A) is concealed like the EFM track: a
 sample whose data row or range word the BCH decoder cannot correct, or whose block arrived
 without its sync pattern, is a prediction only and is flagged as an erasure for the same
-autoregressive concealer (one per channel pair).  `--log A3` reports the samples concealed
-each second.  A seek forgets the deinterleaver, whose bits would otherwise be those of two
-places on the disc, and a control word the decoder does not recognize keeps the audio mode in
-use rather than silencing the track.
+autoregressive concealer (one per channel pair).  The rows are decoded with the code the
+audio control word's bit 17 announces: the broadcast standard's (82,74), which corrects one
+error in a row, or the disc standard's (82,67), which corrects two (see below;
+`MUSELD_MUSE_AUDIO_BCH=disc|broadcast` forces one).  `--log A3` reports the samples concealed
+each second and the control word's bits when the word changes.  A seek forgets the
+deinterleaver, whose bits would otherwise be those of two places on the disc, and a control
+word the decoder does not recognize keeps the audio mode in use rather than silencing the
+track.
+
+### Hi-Vision LD against broadcast MUSE
+
+The Hi-Vision LD standard (EIAJ CP-3303, withdrawn 2004; its author's summary in the ITE
+journal, see the references) records the broadcast MUSE signal unchanged, emphasis included,
+FM on a 12.5 MHz carrier with 3.8 MHz deviation, a 2.278 MHz pilot for the player's time-base
+corrector and an optional EFM track below it, so the demodulator and the picture decoder are
+the broadcast's.  What differs is around the picture.  The audio rows carry a stronger BCH
+code, (82,67) correcting two errors where the broadcast's (82,74) corrects one, chosen by bit
+17 of the audio control word, which every disc sets; the disc code is a subcode of the
+broadcast code, so a broadcast decoder reads a disc's rows too, correcting one error instead
+of two, which is how museld's broadcast path has been exercised, no off-air MUSE capture
+existing (on a disc with a worn side it concealed a sixth more samples than the disc code).
+Of the control word's remaining bits, 15 is data suppression, 16 audio output suppression, 21
+copy guard and 22 the video disc mark, and in the video control data bit 19 marks the signal
+as non-standard, 25 the copy guard and 26 the video disc.  Line 564 carries the standard's
+control address signal, museld's disc code: the track type (lead-in, programme, lead-out),
+the chapter, the frame number (CLV like CAV, the disc's time being that number at 30 frames a
+second) and a picture stop bit, which museld honours as it does the CAV picture stop of an NTSC
+disc (no disc at hand sets it).  The table of
+contents on the lead-in is the standard's annex A, known here only from the patent in the
+references.
 
 ### Data flow — NTSC
 
@@ -761,18 +787,9 @@ DTS: EFM stereo samples → DTS sync detection → byte stream → libavcodec dc
   always zero on every disc tested, so the decoder does not use them. Initial experiments with
   decoder-side motion estimation gained nothing over the still/moving decision.
 - **Direct USB input**: Currently requires an external capture program writing to a pipe or a FIFO (e.g., picostream).
-- **LD MUSE vs BS MUSE**: the Hi-Vision LD standard (EIAJ CP-3303, withdrawn 2004; its author's
-  summary in the ITE journal, see the references) records the broadcast MUSE signal unchanged,
-  emphasis included, FM on a 12.5 MHz carrier with 3.8 MHz deviation, a 2.278 MHz pilot for the
-  player's time-base corrector and an optional EFM track below it.  What differs is around the
-  picture: the audio rows are coded with a stronger BCH ((82,67), two errors corrected, chosen
-  by bit 17 of the audio control code, which every disc sets; the broadcast's (82,74) corrects one),
-  control bits mark a video disc and its copy guard, and line 564 carries the disc code.  museld
-  reads bit 17 and decodes either code (`MUSELD_MUSE_AUDIO_BCH=disc|broadcast` forces one); the
-  broadcast code has only been exercised on discs, whose rows it also decodes (with one error
-  corrected instead of two), since no off-air MUSE capture exists to test it on.  The audio
-  format field of the control code (bits 1-6) is in the standard's annex D, which is not at hand:
-  the decoder knows the two values discs use.
+- **MUSE audio format field**: the six-bit audio format of the audio control word is defined in
+  an annex of the Hi-Vision LD standard that is not at hand, so the decoder tells mode A from
+  mode B by the two values the discs at hand carry, not from the standard's table.
 - **Subtitle OCR** (experimental; see the option section above):
   - The full release packages include ONNX Runtime but not the PP-OCR models, which have to be downloaded separately (see above); the minimal packages are built without OCR (see docs/packaging.md).
   - `--ocr-translate` speaks plain HTTP only; hosted TLS endpoints would need an OpenSSL-enabled cpp-httplib build.
