@@ -1230,8 +1230,8 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                 state.shown_y1 = (double)geometry.dst_y1 / swap_extent.height;
 
                 command_buffer->begin();
-                if (state.no_signal)
-                    blitter.clear(*command_buffer, images); // black, not the last picture
+                if (state.no_signal || !decoder.decodesVideo())
+                    blitter.clear(*command_buffer, images); // black, not the last picture (nor the last overlays with --no-video)
                 state.last_cursor_string = osd.render(*command_buffer, images, state, decoder, window, text_renderer);
                 browser.poll(); // a web server's listing that has arrived
                 menu_overlay.render(*command_buffer, images, state, menu, text_renderer);

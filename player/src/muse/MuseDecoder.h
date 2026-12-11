@@ -51,6 +51,7 @@ public:
     void operator=(const MuseDecoder&) = delete;
 
     [[nodiscard]] bool initialize() override;
+    bool decodesVideo() const override { return m_decode_video; }
 
     // true if not eof.  In case of a read timeout also returns true so that we can check for key presses.
     bool next(const DecodeControls &controls, DecodedField &out) override;

@@ -163,6 +163,11 @@ public:
 
     virtual bool initialize() = 0;
 
+    // Whether next() writes the picture into the output image (--no-video
+    // leaves it alone, and the display then has to clear it itself before
+    // drawing its overlays, or they pile up).
+    virtual bool decodesVideo() const = 0;
+
     // true if not eof.  In case of a read timeout also returns true so that we can check for key presses.
     virtual bool next(const DecodeControls &controls, DecodedField &out) = 0;
 
