@@ -165,3 +165,22 @@ standard = "muse"
 source = "Ursa Minor Blue (MUSE), fx3usbadc at 62.5 MHz, from 120 s"
 why = "MUSE film: motion detection and the still/moving reconstruction, the feed-forward timebase on a spinning-up player's successor frames."
 stages = ["default", "intra-field", "eq-off", "all-audio-muse"]
+
+[[clip]]
+name = "muse-sony-test-disc-lead-in-2.5s"
+file = "muse-sony-test-disc-lead-in-2.5s.ldf"
+sha256 = "c6349d0eac73fc4fc47e1ac7373582313348c98bc654fd76dd9734583c7e226b"
+standard = "muse"
+source = "Sony 'The Test Disc' (MUSE), 62.5 MHz, from 2.5 s: the player starting from standstill"
+why = "The disc's lead-in with its table of contents (one side, 18 chapters), the landing on chapter 0 and its retry; the probe finds this stretch ambiguous, so the type is given."
+args = ["--input-type", "muse-rf", "--sample-freq", "62.5e6"]
+stages = ["default"]
+
+[[clip]]
+name = "muse-river-side1-lead-in-2.5s"
+file = "muse-river-side1-lead-in-2.5s.ldf"
+sha256 = "366b7ff1163deb70a26b6e0cccf83411a0f9253eb50dcdfd075d3cc060252f73"
+standard = "muse"
+source = "A River Runs Through It side 1 (MUSE CLV), HLD-X9 at 62.5 MHz, from 2.5 s: the player starting from standstill"
+why = "A two-sided table of contents on the lead-in (chapter 20 running over the side change) and a CLV disc's first programme frames."
+stages = ["default"]

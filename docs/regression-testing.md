@@ -98,7 +98,9 @@ decoder was calibrated or fixed on: the NTSC and PAL test discs' colour bars, a 
 film, two AC3 discs, a CAV disc with heavy eccentricity on a static text frame, repeated
 frames from a player kicking back, the same disc at 30 and 40 MHz, PAL film with a 2:2
 cadence, a PAL capture whose baseband wanders, PAL video with real dropouts and bright
-detail, and two MUSE discs. `regress.py list` prints the reasons.
+detail, two MUSE discs, and the first seconds of two MUSE captures started from standstill
+(a player's spin-up, the lead-in with its table of contents, one disc one-sided and CAV, the
+other two-sided and CLV, and the landing on the programme). `regress.py list` prints the reasons.
 
 To add a clip: cut it, copy it to the directory on multivac, append its line to
 `SHA256SUMS` there, add a `[[clip]]` entry to the manifest, run with `--accept` for that

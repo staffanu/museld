@@ -128,7 +128,10 @@ Last revised 2026-11-23.
   signal loss was considered and rejected as a trigger, since a player's remote searches and
   side changes lose the carrier and land in the programme, with no lead-in to refill from.
   Checked on spliced m16 dumps (River lead-in then Sony lead-in: replaced; River lead-in then
-  Sony programme end: dropped at the fifth frame) and on the Sony start alone (kept).
+  Sony programme end: dropped at the fifth frame) and on the Sony start alone (kept).  Two
+  regression clips added for the lead-in and TOC (the Sony and River side 1 captures from
+  2.5 s, cut over ssh from multivac): both captures hold 2.9 s of spin-up before the first
+  frame locks, and the probe calls the Sony stretch ambiguous, so its clip gives the type.
 - 2026-12-05: MUSE click repair (commit on this date).  The 2026-11-19 item: white-on-black
   titles on a weak-carrier capture (a Top Gun side from an HLD-X9) showed black breaks across
   the strokes, one- or two-sample impulses of either polarity from the demodulator's cycle

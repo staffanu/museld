@@ -194,7 +194,7 @@ cd player/build-debug && ctest -V
 ```
 
 **Picture and sound regression** (`tests/regression/regress.py run`, see
-**docs/regression-testing.md**): renders fifteen 4 s reference clips (fetched from multivac on
+**docs/regression-testing.md**): renders seventeen 4 s reference clips (fetched from multivac on
 first use, 1.5 GB) with lossless `--write` and compares every frame, the audio, the disc codes
 and the probe verdict against the goldens in `tests/regression/golden/`. Output is bit-exact run
 to run on one machine, so PASS means nothing changed; DIFF reports per-frame PSNR against the
