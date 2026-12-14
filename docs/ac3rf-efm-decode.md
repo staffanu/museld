@@ -107,6 +107,7 @@ output file in effect, the output is appended.
 | `--test-noise <sigma>` | Test aid: add white Gaussian noise of this standard deviation (input sample units) before EFM demodulation, to degrade a clean capture reproducibly. |
 | `--t-values-output-filename <file>` | Write EFM t-values (run lengths between NRZI transitions) as one unsigned byte per value — the same format as ld-decode `.efm` files. Values are kept in the EFM-legal range 3–11 without changing the total bit count (short runs are merged into the next run, long dropout runs are split into legal chunks), so consumers never lose 588-bit frame alignment. |
 | `--circ-debug-filename <file>` | Write the CIRC decoder's frame-by-frame debug dump (data and erasure flags before and after C1 and C2) to a text file. |
+| `--subcode-filename <file>` | Write the EFM subcode as text, a line per Q frame and per R-W pack holding something, with a summary at the end (see **Subcode** below). The summary also goes to the log at info level. |
 
 The reclock debug file contains binary float triples: the symbol sample used by the Mueller-Müller
 timing detector, the computed timing error, and the loop's step adjustment as a fraction of the
@@ -117,6 +118,38 @@ be plotted with e.g. gnuplot:
 s=1861950; l=200; plot "reclock.bin" binary format="%float%float%float" every ::s::(s+l) using ($1) with linespoints, \
   "" binary format="%float%float%float" every ::s::(s+l) using ($2*1-1) with points
 ```
+
+## Subcode
+
+The EFM subcode (IEC 60908 clause 17, one byte per frame in eight channels P to W, 98 frames
+to a block) is decoded whenever EFM is, and `--subcode-filename` writes it out. Each line
+starts with the time in the EFM stream in seconds. The Q channel gives a line per frame whose
+CRC passes:
+
+```
+   12.345 Q P ctrl 0000 (audio 2ch no-emphasis copy-prohibited) adr 1 track 03 index 00 time 00:00:74 abs 04:02:38
+```
+
+`P` is the P channel's pause flag, `ctrl` the control bits (four channels, data, copy
+permitted, pre-emphasis), and the rest depends on ADR: mode 1 is the position (track, index,
+time within the track and absolute time, in minutes, seconds and frames of 1/75 s), or in
+the lead-in the table of contents, one entry per line (`point a0 first track 01 disc type
+00`, `point a1 last track 16`, `point a2 lead-out at 70:22:55`, `track 05 at 18:16:05`);
+mode 2 the catalogue number (UPC/EAN); mode 3 the track's ISRC; mode 4, which laserdiscs use
+for their digital sound, the same layout as mode 1 with the chapter as the track. An all-zero
+Q frame, which the digital sound track of some laserdiscs carries, prints as `Q empty`. The R-W
+channels print one line per pack of 24 six-bit symbols that holds graphics (CD+G and CD+EG,
+which LD-G karaoke discs use: the instruction and the sixteen data symbols), CD-TEXT (the pack's
+type, track, sequence number and its twelve text bytes, after its CRC) or another non-zero
+mode; packs of zeros, of ones (which some pressings leave the unused channels at) and packs with
+a symbol the EFM decoder could not read are only counted. The graphics packs' own
+Reed-Solomon parity is not checked.
+
+The summary ends the file: the counts of blocks, Q frames read and failed, ADR modes and control
+words seen; the table of contents (first and last track, disc type, lead-out, every track's
+start and control bits); the tracks seen in the program area with their index range and
+absolute time extent; the catalogue number and ISRCs; the CD-TEXT assembled per block
+(language), type and track; and the R-W packs by kind.
 
 ## Examples
 
@@ -188,6 +221,12 @@ Increase log verbosity to debug EFM timing recovery:
 
 ```bash
 ac3rf-efm-decode --efm-rf --log 4 capture.u8 > /dev/null
+```
+
+Read a CD's or a laserdisc's subcode (table of contents, track positions, CD-TEXT) beside the audio:
+
+```bash
+ac3rf-efm-decode --efm-rf --subcode-filename disc.sub --output-filename disc.pcm capture.ldf
 ```
 
 Write EFM timing recovery debug data for analysis in Octave/Python:

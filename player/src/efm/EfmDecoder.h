@@ -10,6 +10,7 @@
 #include <span>
 
 #include "TimingRecovery.h"
+#include "SubcodeDecoder.h"
 #include "TwoChannelSample.h"
 #include "../rs/ReedSolomon.h"
 
@@ -36,6 +37,10 @@ public:
     // during a pause of at least 2 s, so the CIRC delay between a frame's control byte and its
     // audio samples needs no compensation.  A failed Q CRC leaves the last good value in place.
     [[nodiscard]] bool preEmphasis() const { return m_subcode_q_use == Audio2ChannelWithPreEmphasis; }
+    // The subcode as read so far: every Q frame, the table of contents, the
+    // catalogue number and ISRCs, the CD-TEXT, the R-W packs
+    [[nodiscard]] SubcodeDecoder &subcode() { return m_subcode_decoder; }
+    [[nodiscard]] const SubcodeDecoder &subcode() const { return m_subcode_decoder; }
     // Frame syncs are arriving where expected: there is an EFM signal
     [[nodiscard]] bool locked() const { return m_locked; }
 
@@ -135,6 +140,7 @@ private:
         Broadcasting
     };
     std::optional<SubcodePUse> m_subcode_q_use;
+    SubcodeDecoder m_subcode_decoder;
     std::optional<int> m_subcode_q_undefined_control; // last out-of-spec control field warned about
 
     ReedSolomon<0x11d, 2> m_c1;

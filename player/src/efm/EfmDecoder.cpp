@@ -409,6 +409,15 @@ void EfmDecoder::handleSubcode() {
 
     // we have collected a complete 96 bit subcode
     m_subcodes_last_second++;
+    {
+        std::array<uint8_t, 96> symbols{};
+        std::array<bool, 96> erased{};
+        for (int i = 0; i < 96; i++) {
+            symbols[i] = m_subcode[i].byteValue();
+            erased[i] = m_subcode[i].isErased();
+        }
+        m_subcode_decoder.addBlock(symbols, m_total_efm_frame_count, erased);
+    }
 
     auto get_bit = [sc = &m_subcode](int i, char channel) -> bool {
         int bit = 7 - (channel - 'P');

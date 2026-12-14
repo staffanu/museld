@@ -22,6 +22,7 @@ add_library(ac3rf STATIC
     ac3/Ac3BlockHandler.cpp ac3/Ac3BlockHandler.h
     efm/EfmDemodulator.cpp efm/EfmDemodulator.h
     efm/EfmDecoder.cpp efm/EfmDecoder.h
+    efm/SubcodeDecoder.cpp efm/SubcodeDecoder.h
     efm/TwoChannelSample.h
     efm/TimingRecovery.cpp efm/TimingRecovery.h
     efm/FractionalResampler.cpp efm/FractionalResampler.h

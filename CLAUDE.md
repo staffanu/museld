@@ -52,7 +52,10 @@ player/            — Main C++ project (museld player + ac3rf-efm-decode librar
   src/             — All C++ source (shared between both binaries)
     ac3/           — AC3-RF QPSK demodulation, DPLL, frame sync, decoder
     analog/        — Analog FM audio demodulator (NTSC carriers) and CX expander
-    efm/           — EFM demodulation, timing recovery, CIRC decoding, concealment
+    efm/           — EFM demodulation, timing recovery, CIRC decoding, concealment, the subcode
+                     (SubcodeDecoder: P, every Q mode with the lead-in TOC, catalogue and ISRC, the
+                     laserdisc's ADR 4, R-W graphics and CD-TEXT packs; ac3rf-efm-decode
+                     --subcode-filename dumps it, EfmDecoder::subcode() holds it for the player)
     filter/        — FIR/IIR primitives, Parks-McClellan, FFT, SIMD (AVX/NEON)
     rs/            — Header-only Reed-Solomon codec over GF(2^8) with erasure support
     input/         — Input format readers for ac3rf-efm-decode (lds, ldf/FLAC)
@@ -635,7 +638,14 @@ Reed-Solomon C1/C2 → AC3 output
 RF/baseband → decimation filters → IIR lowpass → TimingRecovery (Mueller-Müller, integrator
 anchored to the frame-sync rate) →
 fractional resampler → EfmDecoder → CIRC C1/C2 → concealment → pop detection → PCM
+                                  → SubcodeDecoder (per 98-frame block: Q frames, TOC, CD-TEXT, R-W packs)
 ```
+The subcode as the discs at hand carry it (2026-12-14): a CD's Q is ADR 1 with the lead-in TOC
+and ADR 2 (catalogue, all zeros on the Jurassic Park CD) and its R-W channels are all ones;
+laserdiscs with digital sound use ADR 4 with the chapter as the track and the side's time as
+the absolute time (Alien, The Empire Strikes Back), or an all-zero Q (The Big Day); no
+R-W graphics seen yet (an LD-G disc would show CD+G packs).  The player does not use any of it
+yet beyond the pre-emphasis flag.
 
 **MUSE path:**
 ```

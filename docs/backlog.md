@@ -110,6 +110,15 @@ Last revised 2026-11-23.
   shows the lead-in's announcement and the lead-out's frame, and exposes the chapter count,
   last frame and frame within the chapter for a later use; the unit test holds the measured
   words.  Regression identical.
+- 2026-12-14: the EFM subcode decoded in full (`efm/SubcodeDecoder`, asked for by users of
+  ac3rf-efm-decode): P, the Q channel's every ADR (position, lead-in TOC, catalogue number,
+  ISRC, the laserdisc's ADR 4) with its CRC, the R-W channels' CD-TEXT (assembled per block,
+  type and track, CRC checked) and graphics packs (counted by instruction, their GF(64) parity
+  not checked), `--subcode-filename` for the dump with a summary that also goes to the log,
+  `EfmDecoder::subcode()` for the player, which uses nothing of it yet.  Checked on the
+  Jurassic Park CD capture (16-track TOC, lead-out 70:22:55, R-W all ones), Alien and Empire
+  (ADR 4 chapters) and The Big Day (empty Q).  Open: the player could show the EFM track's
+  TOC and position; a CD+G/LD-G renderer; the graphics parity.
 - 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines
   of the same lead-in frames that announce the side (not in frames with PF set on line 564,
   which turned out to be transit frames with nothing in them): 128 words in line 564's format
