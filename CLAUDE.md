@@ -687,8 +687,11 @@ frames also carry the table of contents in their picture lines (`muse/DiscToc`, 
 format: 128 words like line 564's on lines 48+8n and 610+8n, each side's first and last
 chapter and last frame, then every chapter's start frame, side 1's then side 2's), read by
 `processDiscCode` on lead-in frames into `DecodedField::disc_toc`; the player keeps the most
-complete one in `PlayerState::disc_toc` and logs it at `M3`.  A capture started from standstill
-begins on those frames, so most captures at hand have the TOC; it is not used for navigation yet.
+complete one in `PlayerState::disc_toc`, logs it at `M3`, shows its summary line on the V
+display and fills the menu's Contents page from it (`setContentsPage`: a line per side and per
+chapter, select searching for the chapter's first frame; a placeholder before the TOC is read,
+so `MUSELD_MENU_OPEN=Contents` works from the start).  A capture started from standstill begins
+on those frames, so most captures at hand have the TOC.
 
 **NTSC path:**
 ```

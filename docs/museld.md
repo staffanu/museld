@@ -532,7 +532,10 @@ action or opens a page, Escape (or Backspace) goes back a page and closes the me
 from its root, and M closes it from anywhere.  While the menu is open the arrows
 and Space belong to it, so seeking and pausing wait until it is closed, and so
 does quitting with Escape.  Settings that mean nothing for the disc being played
-(the 3D comb on MUSE, the equaliser on NTSC) are left out of its pages.  The
+(the 3D comb on MUSE, the equaliser on NTSC) are left out of its pages.  On a
+MUSE disc the Contents page lists the disc's table of contents once its lead-in
+has been read (see the MUSE data flow below): each side's chapters with their
+start time and frame, and selecting a chapter searches for its first frame.  The
 menu's last item ends playback: Quit museld when a file was given on the command
 line, Stop when museld was started with `--browse`, which returns to the file
 browser.
@@ -715,8 +718,9 @@ instead of a position, its chapter count and the programme's last frame number, 
 disc code display shows there.  The same frames carry the table of contents in their picture
 lines, in the format of the patent in the references: each side's first and last chapter and
 last frame, and every chapter's first frame.  museld reads it from any lead-in frame it
-decodes, which a capture started from standstill begins with, and logs it (`--log M3`); it is
-not used for navigation yet.
+decodes, which a capture started from standstill begins with, logs it (`--log M3`), shows its
+summary on the disc code display (V) and lists its chapters on the menu's Contents page, from
+which a chapter is reached by its first frame.
 
 ### Data flow — NTSC
 

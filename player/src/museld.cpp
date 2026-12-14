@@ -539,8 +539,10 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
         });
         if (const auto sample = sample_capture::locate(executable_dir))
             browser.setSample(sample_capture::c_label, *sample);
+        MenuPage *contents_page = nullptr;
         buildPlayerMenu(menu, PlayerMenuBindings{state, reader_controls, dropout_mode, audio_track, full_screen, window,
-                                                 log, is_muse, is_tvos, returns_to_browser, &menu_quit}, browser.openPage());
+                                                 log, is_muse, is_tvos, returns_to_browser, &menu_quit, &contents_page},
+                        browser.openPage());
         input.setMenu(&menu);
         if (const char *open_page = getenv("MUSELD_MENU_OPEN"); open_page != nullptr) {
             // A screenshot or a test run: start with the menu up, on the root or on
@@ -1016,6 +1018,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                 state.disc_toc = toc;
                 for (const auto &line : toc->asStrings())
                     log.info(eApplication, line);
+                setContentsPage(menu, contents_page, state, reader_controls, log);
             }
 
             // Scripted export: decode until the requested stream position is reached

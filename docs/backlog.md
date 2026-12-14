@@ -120,7 +120,9 @@ Last revised 2026-11-23.
   last frame, 5 on each chapter's start frame, side 1 then side 2; a chapter running over the
   side change is listed on both.  The player keeps the most complete block seen and logs it;
   the position search does not use it yet (it could land on a chapter without probing).
-  Unit test with both discs' words.  Regression identical.
+  Unit test with both discs' words.  Regression identical.  The same day: the menu's Contents
+  page lists it (sides and chapters with start time and frame; select searches for the frame)
+  and the V display carries its summary line.
 - 2026-12-05: MUSE click repair (commit on this date).  The 2026-11-19 item: white-on-black
   titles on a weak-carrier capture (a Top Gun side from an HLD-X9) showed black breaks across
   the strokes, one- or two-sample impulses of either polarity from the demodulator's cycle

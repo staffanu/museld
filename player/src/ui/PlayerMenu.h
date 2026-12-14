@@ -30,6 +30,9 @@ struct PlayerMenuBindings {
     bool is_tvos;       // no full screen toggle
     bool returns_to_browser; // ending playback shows the file browser (tvOS, --browse): the item says Stop
     bool *quit_request; // set by the menu's Quit item
+    // Filled by buildPlayerMenu with the Contents page, which lists the MUSE
+    // disc's table of contents once one has been read (setContentsPage)
+    MenuPage **contents_page = nullptr;
 };
 
 // open_page: the browser's page, linked before Quit; null for none
@@ -42,5 +45,9 @@ MenuPage *buildPlayerMenu(Menu &menu, const PlayerMenuBindings &b, MenuPage *ope
 // over the picture closes it again when cancelled too.
 void openGoToChapterEntry(Menu &menu, PlayerState &state, ReaderControls &reader, Logger &log);
 void openGoToEntry(Menu &menu, PlayerState &state, ReaderControls &reader, Logger &log);
+// Fills the Contents page from state.disc_toc: a line per side and one per
+// chapter with its start time and frame, select on a chapter searching for
+// that frame.  Called when the table of contents arrives or improves.
+void setContentsPage(Menu &menu, MenuPage *contents, PlayerState &state, ReaderControls &reader, Logger &log);
 
 #endif //MUSELD_PLAYERMENU_H

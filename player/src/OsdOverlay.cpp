@@ -129,6 +129,10 @@ std::string OsdOverlay::render(musevk::CommandBuffer &command_buffer,
         }
         if (!state.last_decoded.level_status.empty())
             disc_info_strings.push_back(state.last_decoded.level_status);
+        // The MUSE table of contents, once read: its summary (the chapters
+        // themselves are the menu's Contents page)
+        if (state.disc_toc)
+            disc_info_strings.push_back(state.disc_toc->asStrings()[0]);
         // While a position search runs the picture on screen is not re-decoded
         // under its probes, so anything drawn then stays: the code of the frame
         // the search left is held and drawn in its place every pass (the same

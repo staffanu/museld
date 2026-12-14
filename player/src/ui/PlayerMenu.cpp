@@ -78,6 +78,49 @@ void startGoToEntry(Menu &menu, PlayerState &s, ReaderControls &r, Logger &log, 
 
 } // namespace
 
+void setContentsPage(Menu &menu, MenuPage *contents, PlayerState &s, ReaderControls &r, Logger &log) {
+    std::vector<MenuItem> items;
+    const auto &toc = s.disc_toc;
+    if (toc) {
+        // The programme's frames count from 0 at 30 a second; a time as the
+        // disc code display shows it
+        auto time_string = [](int frame) {
+            const int sec = std::max(0, frame - 1) / 30;
+            return std::format("{}:{:02}:{:02}", sec / 3600, sec % 3600 / 60, sec % 60);
+        };
+        for (int side = 1; side <= 2; side++) {
+            const DiscToc::Side &sd = toc->side(side);
+            if (!sd.exists())
+                continue;
+            MenuItem header;
+            header.label = std::format("Side {}, chapters {}-{}", side,
+                                       sd.first_chapter ? std::to_string(*sd.first_chapter) : "?",
+                                       sd.last_chapter ? std::to_string(*sd.last_chapter) : "?");
+            header.value = [sd, time_string] { return std::format("{}  frame {}", time_string(*sd.last_frame), *sd.last_frame); };
+            items.push_back(std::move(header));
+            for (const DiscToc::Chapter &c : toc->chapters()) {
+                if (c.side != side)
+                    continue;
+                const int frame = c.start_frame;
+                items.push_back(action(std::format("  Chapter {}", c.number), "",
+                                       [&menu, &s, &r, &log, frame] {
+                                           menu.close(); // the search shows on the picture
+                                           startPositionSearch(s, r, log, PositionSearch::Target::frame(frame));
+                                       }));
+                items.back().value = [frame, time_string] { return std::format("{}  frame {}", time_string(frame), frame); };
+            }
+        }
+        if (!toc->complete())
+            items.push_back(action(std::format("({} of 128 lines read, incomplete)", toc->linesRead()), "", {}));
+    } else {
+        // The lead-in's last frames carry it: a capture started from
+        // standstill begins with them
+        items.push_back(action("No table of contents read yet", "", {}));
+        items.push_back(action("(it is in the lead-in, before chapter 1)", "", {}));
+    }
+    menu.setItems(contents, std::move(items));
+}
+
 void openGoToChapterEntry(Menu &menu, PlayerState &state, ReaderControls &reader, Logger &log) {
     startGoToEntry(menu, state, reader, log, PositionSearch::Target::Kind::eChapter);
 }
@@ -99,12 +142,19 @@ MenuPage *buildPlayerMenu(Menu &menu, const PlayerMenuBindings &b, MenuPage *ope
     MenuPage *subtitles = menu.addPage("SUBTITLES");
     MenuPage *playback = menu.addPage("PLAYBACK");
     MenuPage *info = menu.addPage("INFORMATION");
+    MenuPage *contents = menu.addPage("CONTENTS");
+    if (b.contents_page)
+        *b.contents_page = contents;
 
     menu.addPageItem(root, "Picture", picture);
     menu.addPageItem(root, "Audio", audio);
     menu.addPageItem(root, "Subtitles", subtitles);
     menu.addPageItem(root, "Playback", playback);
     menu.addPageItem(root, "Information", info);
+    // The table of contents of a MUSE disc, which its lead-in gives
+    menu.addPageItem(root, "Contents", contents);
+    root->items.back().enabled = [b] { return b.is_muse; };
+    setContentsPage(menu, contents, s, r, log);
     if (open_page != nullptr)
         menu.addPageItem(root, "Open...", open_page);
     // Where the player returns to the browser (tvOS, a PC with --browse) this
