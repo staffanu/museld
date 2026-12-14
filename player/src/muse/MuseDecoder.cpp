@@ -452,6 +452,7 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
     // and waiting for it to move up would multiply the probe's cost
     const int reported = controls.metadata_only ? 0 : c_lookahead;
     out.disc_info = m_frame_buffers[reported]->getDiscCode();
+    out.disc_toc = m_frame_buffers[reported]->getDiscToc();
     out.disc_info_input_offset = m_frame_buffers[reported]->getInputOffset();
     out.seek_generation = m_frame_seek_generation[reported];
 

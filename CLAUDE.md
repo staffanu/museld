@@ -682,8 +682,13 @@ lead-out from the programme (not the PF bit, which marks the TOC frames only), t
 CADR and FADR2 announce the side's chapter count and the programme's last frame
 (`chapterCount()`, `lastFrameNumber()`), FADR2 counts the frame within the chapter or the
 lead-out elsewhere, and its picture stop bit (ST, on the programme track) `pictureStop()`
-reads; no disc at hand sets it (the Sony test disc scanned whole, 2026-12-11).  The TOC
-frames themselves (PF set, earlier in the lead-in) are not parsed; a parser would collect them.
+reads; no disc at hand sets it (the Sony test disc scanned whole, 2026-12-11).  The lead-in's
+frames also carry the table of contents in their picture lines (`muse/DiscToc`, the patent's
+format: 128 words like line 564's on lines 48+8n and 610+8n, each side's first and last
+chapter and last frame, then every chapter's start frame, side 1's then side 2's), read by
+`processDiscCode` on lead-in frames into `DecodedField::disc_toc`; the player keeps the most
+complete one in `PlayerState::disc_toc` and logs it at `M3`.  A capture started from standstill
+begins on those frames, so most captures at hand have the TOC; it is not used for navigation yet.
 
 **NTSC path:**
 ```

@@ -712,8 +712,11 @@ second; the lead-in's last frames count up to the programme's frame 0 from below
 within the chapter, and a picture stop bit, which museld honours as it does the CAV picture
 stop of an NTSC disc (no disc at hand sets it).  The lead-in's frames announce the side
 instead of a position, its chapter count and the programme's last frame number, which the
-disc code display shows there.  The table of contents, further into the lead-in, is the
-standard's annex A, known here only from the patent in the references, and not read yet.
+disc code display shows there.  The same frames carry the table of contents in their picture
+lines, in the format of the patent in the references: each side's first and last chapter and
+last frame, and every chapter's first frame.  museld reads it from any lead-in frame it
+decodes, which a capture started from standstill begins with, and logs it (`--log M3`); it is
+not used for navigation yet.
 
 ### Data flow — NTSC
 

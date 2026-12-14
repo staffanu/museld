@@ -109,7 +109,18 @@ Last revised 2026-11-23.
   reads the track type for lead-in, lead-out, chapter and time (the pre-roll wrap rule went),
   shows the lead-in's announcement and the lead-out's frame, and exposes the chapter count,
   last frame and frame within the chapter for a later use; the unit test holds the measured
-  words.  The TOC frames are left for a parser.  Regression identical.
+  words.  Regression identical.
+- 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines
+  of the same lead-in frames that announce the side (not in frames with PF set on line 564,
+  which turned out to be transit frames with nothing in them): 128 words in line 564's format
+  on lines 48+8n and 610+8n, as the patent EP 0 532 277 draws them, every word decoding on
+  the Sony test disc and A River Runs Through It (side 1), and the Sony chapter starts all
+  exact against a scan of the whole disc.  Lines 1-2 give each side's first chapter (and a
+  small number in the frame field the patent's text does not name), 3-4 its last chapter and
+  last frame, 5 on each chapter's start frame, side 1 then side 2; a chapter running over the
+  side change is listed on both.  The player keeps the most complete block seen and logs it;
+  the position search does not use it yet (it could land on a chapter without probing).
+  Unit test with both discs' words.  Regression identical.
 - 2026-12-05: MUSE click repair (commit on this date).  The 2026-11-19 item: white-on-black
   titles on a weak-carrier capture (a Top Gun side from an HLD-X9) showed black breaks across
   the strokes, one- or two-sample impulses of either polarity from the demodulator's cycle

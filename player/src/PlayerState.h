@@ -12,6 +12,7 @@
 #include "PositionSearch.h"
 #include "Decoder.h"
 #include "DisplayGeometry.h"
+#include "muse/DiscToc.h"
 
 // What the listener hears from a stereo audio track: both channels, or one of
 // them on both ears (bilingual discs, or the left-only analog audio on AC3
@@ -44,6 +45,10 @@ struct PlayerState {
     Decoder::BlackLevelMode black_level_mode = Decoder::BlackLevelMode::eAuto; // NTSC black setup
     float tint_degrees = 0.0f; // NTSC/PAL: the chroma hue rotation, a TV's tint control
     bool show_disc_code = false;
+    // The MUSE disc's table of contents, kept from the most complete lead-in
+    // frame seen in this run (every chapter's start frame: a position search
+    // could land on a chapter from it instead of probing)
+    std::shared_ptr<const DiscToc> disc_toc;
     int zoom_factor = 1;
     std::pair<double, double> zoom_center{0.5, 0.5};
     AspectMode aspect_mode = AspectMode::eNormal;

@@ -1009,6 +1009,15 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                 }
             }
 
+            // The MUSE table of contents, from the lead-in: kept, and logged
+            // when it arrives or a better read of it comes
+            if (const auto &toc = state.last_decoded.disc_toc;
+                toc && (!state.disc_toc || toc->linesRead() > state.disc_toc->linesRead())) {
+                state.disc_toc = toc;
+                for (const auto &line : toc->asStrings())
+                    log.info(eApplication, line);
+            }
+
             // Scripted export: decode until the requested stream position is reached
             bool scripted_export = false;
             if (export_frame_filename && !hidden() &&

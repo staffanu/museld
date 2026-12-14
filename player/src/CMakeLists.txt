@@ -375,6 +375,7 @@ if(BUILD_MUSE)
         muse/MuseInputBlock.h
         muse/MuseConstants.h
         muse/DiscCode.h muse/DiscCode.cpp
+        muse/DiscToc.h muse/DiscToc.cpp
         sdtv/SdtvRfDemodulator.cpp sdtv/SdtvRfDemodulator.h
         sdtv/SdtvFrameReader.cpp sdtv/SdtvFrameReader.h
         timebase/LineTimebase.cpp timebase/LineTimebase.h

@@ -8,9 +8,11 @@
 #include <string>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include "musevk/VulkanBuffer.h"
 #include "DiscInfo.h"
 #include "DiscCode.h"
+#include "DiscToc.h"
 
 class FieldBufferView;
 class Logger;
@@ -72,6 +74,9 @@ public:
     std::shared_ptr<musevk::VulkanBuffer> &data();
     FieldBufferView &get_field(int parity);
     [[nodiscard]] std::shared_ptr<DiscCode> getDiscCode() const;
+    // The table of contents read from this frame's picture lines, on the
+    // lead-in's last frames only (see DiscToc.h); null elsewhere
+    [[nodiscard]] std::shared_ptr<const DiscToc> getDiscToc() const { return m_disc_toc; }
     void ProcessControlData(float const *frame_data, std::pair<float, float> const &rescale);
     void processDiscCode();
 
@@ -83,6 +88,15 @@ private:
     std::shared_ptr<musevk::VulkanBuffer> m_raw;
     std::vector<FieldBufferView> m_fields;
     std::shared_ptr<DiscCode> m_disc_code;
+    std::shared_ptr<const DiscToc> m_disc_toc;
+
+    // A word in the disc code's format (SYNC, MODE, CADR, FADR1, FADR2, CRCC)
+    // read from one line of the frame buffer: line 564's control address
+    // signal and the TOC's data lines share it
+    struct ControlAddressWord {
+        int mode, cadr, fadr1, fadr2;
+    };
+    [[nodiscard]] std::optional<ControlAddressWord> readControlAddressWord(int row) const;
 };
 
 #endif //MUSECPP_FRAMEBUFFER_H

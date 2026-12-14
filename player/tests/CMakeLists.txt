@@ -19,6 +19,7 @@ add_executable(museld-tests
     VideoFileTimelineTest.cpp
     DiscSignatureTest.cpp
     MuseDiscCodeTest.cpp
+    MuseDiscTocTest.cpp
     LdfInputReaderTest.cpp
     HttpByteSourceTest.cpp
     ParallelOggFlacReaderTest.cpp
@@ -33,6 +34,7 @@ add_executable(museld-tests
     ../src/VideoFileTimeline.cpp
     ../src/signature/DiscSignature.cpp
     ../src/muse/DiscCode.cpp
+    ../src/muse/DiscToc.cpp
     ../src/subtitles/Eia608Decoder.cpp
     ../src/bch/BchDecoder.cpp
     ../src/InputProbe.cpp

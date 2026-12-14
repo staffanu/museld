@@ -14,6 +14,9 @@
 #include "DropoutMode.h"
 #include "DiscInfo.h"
 #include "ResultImages.h"
+#include <memory>
+
+class DiscToc;
 #include "signature/DiscSignature.h"
 
 class Decoder {
@@ -125,6 +128,10 @@ public:
         int64_t last_frame_buffer_input_offset;
         double input_samples_per_muse_sample;
         std::shared_ptr<DiscInfo> disc_info;
+        // The table of contents of a MUSE disc, read from the same frame as
+        // disc_info when that is one of the lead-in's last frames (where the
+        // disc repeats it); null on every other frame and on other formats
+        std::shared_ptr<const DiscToc> disc_toc;
         // The input sample offset of the frame disc_info was read from
         // (the two decoders attach the info of different frames relative to
         // the displayed one), and the seek generation that frame came from:

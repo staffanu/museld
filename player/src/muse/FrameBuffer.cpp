@@ -110,15 +110,15 @@ void FrameBuffer::ProcessControlData(float const *frame_data, std::pair<float, f
     m_fields[1].ProcessControlData(frame_data + 1120 * MUSE_TOTAL_WIDTH + 12, rescale);
 }
 
-void FrameBuffer::processDiscCode() {
+std::optional<FrameBuffer::ControlAddressWord> FrameBuffer::readControlAddressWord(int row) const {
     // Information on the Disc Code can be found in European Patent Application
     // EP0532277A2 "Method of recording information on video disk."
 
     // read all 76 bits
     int bits[76];
     for (int bit_ix = 0; bit_ix < 76; bit_ix++) {
-        float d1 = HalfFloatUtil::half_to_float(m_data->data<uint16_t>()[563 * MUSE_TOTAL_WIDTH + 18 + 6 * bit_ix + 1]);
-        float d2 = HalfFloatUtil::half_to_float(m_data->data<uint16_t>()[563 * MUSE_TOTAL_WIDTH + 18 + 6 * bit_ix + 4]);
+        float d1 = HalfFloatUtil::half_to_float(m_data->data<uint16_t>()[row * MUSE_TOTAL_WIDTH + 18 + 6 * bit_ix + 1]);
+        float d2 = HalfFloatUtil::half_to_float(m_data->data<uint16_t>()[row * MUSE_TOTAL_WIDTH + 18 + 6 * bit_ix + 4]);
         bits[bit_ix] = d2 > d1;
     }
 
@@ -138,19 +138,31 @@ void FrameBuffer::processDiscCode() {
         return out == ccrc;
     };
 
-    if (extractBits(0, 4 * 3) == 0b111111100100) {
-        if (checkCrc8(extractBits(4 * 17, 4 * 2))) {
-            int mode = extractBits(4 * 3, 4 * 2); // 8 bits
-            int cadr = extractBits(4 * 5, 4 * 2); // 8 bits
-            int fadr1 = extractBits(4 * 7, 4 * 5); // 20 bits
-            int fadr2 = extractBits(4 * 12, 4 * 5); // 20 bits
-            m_disc_code = std::make_shared<DiscCode>(mode, cadr, fadr1, fadr2);
-        } else {
-            m_disc_code = nullptr;
-            //cout << "CRC error" << endl;
-        }
-    } else {
-        m_disc_code = nullptr;
-        // cout << "cannot extract!" << endl;
+    if (extractBits(0, 4 * 3) != 0b111111100100 || !checkCrc8(extractBits(4 * 17, 4 * 2)))
+        return std::nullopt; // no sync pattern, or a CRC error
+    return ControlAddressWord{extractBits(4 * 3, 4 * 2),   // MODE, 8 bits
+                              extractBits(4 * 5, 4 * 2),   // CADR, 8 bits
+                              extractBits(4 * 7, 4 * 5),   // FADR1, 20 bits
+                              extractBits(4 * 12, 4 * 5)}; // FADR2, 20 bits
+}
+
+void FrameBuffer::processDiscCode() {
+    m_disc_code = nullptr;
+    m_disc_toc = nullptr;
+    const auto word = readControlAddressWord(563); // line 564
+    if (!word)
+        return;
+    m_disc_code = std::make_shared<DiscCode>(word->mode, word->cadr, word->fadr1, word->fadr2);
+    if (!m_disc_code->isLeadIn())
+        return;
+    // The lead-in's frames carry the table of contents in their picture
+    // lines, a word of the same format on lines 48 + 8n and 610 + 8n
+    auto toc = std::make_shared<DiscToc>();
+    for (int line = 1; line <= 128; line++) {
+        const int row = line <= 64 ? 47 + 8 * (line - 1) : 609 + 8 * (line - 65);
+        if (const auto w = readControlAddressWord(row))
+            toc->addLine(line, w->mode, w->cadr, w->fadr1, w->fadr2);
     }
+    if (toc->linesRead() > 0)
+        m_disc_toc = toc;
 }
