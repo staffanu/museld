@@ -691,7 +691,14 @@ complete one in `PlayerState::disc_toc`, logs it at `M3`, shows its summary line
 display and fills the menu's Contents page from it (`setContentsPage`: a line per side and per
 chapter, select searching for the chapter's first frame; a placeholder before the TOC is read,
 so `MUSELD_MENU_OPEN=Contents` works from the start).  A capture started from standstill begins
-on those frames, so most captures at hand have the TOC.
+on those frames, so most captures at hand have the TOC.  The disc the table belongs to can
+change within one input (a capture of several discs, a live ADC over a disc swap): a lead-in
+whose table disagrees with the one kept (`DiscToc::agreesWith`, a partial read of the same
+lead-in agrees) replaces it, and ten fields in a row whose programme code does not fit it
+(`fitsFrame`: past the side's last frame or outside the chapter's span, the side from MODE's
+SD bit) drop it.  Signal loss is deliberately not a trigger: a player's remote search or side
+change loses the carrier for seconds and lands in the programme, where the lead-in is never
+seen again, and the same disc stays consistent with its own table.
 
 **NTSC path:**
 ```

@@ -72,3 +72,45 @@ TEST_CASE("A TOC with nothing read is not complete", "[DiscToc]") {
     REQUIRE(!toc.complete());
     REQUIRE(toc.asStrings()[0] == "TOC (0 of 128 lines, incomplete): no side");
 }
+
+TEST_CASE("A partial read of the same lead-in agrees with the table, another disc's does not", "[DiscToc]") {
+    DiscToc sony, partial, other;
+    sony.addLine(3, c_last, 17, 42239, 0);
+    sony.addLine(4, c_last | c_side2, 0, 0, 0); // no side 2
+    sony.addLine(5, c_chapter, 0, 0, 0);
+    sony.addLine(6, c_chapter, 1, 235, 0);
+    partial.addLine(6, c_chapter, 1, 235, 0); // lines 3 and 5 lost
+    REQUIRE(partial.agreesWith(sony));
+    REQUIRE(sony.agreesWith(partial));
+    REQUIRE(DiscToc().agreesWith(sony));
+    other.addLine(3, c_last, 20, 75749, 0);
+    REQUIRE(!other.agreesWith(sony));
+    other = DiscToc();
+    other.addLine(6, c_chapter, 1, 3000, 0);
+    REQUIRE(!other.agreesWith(sony));
+    other = DiscToc();
+    other.addLine(4, c_last | c_side2, 38, 82379, 0); // a side the one-sided table says there is not
+    REQUIRE(!other.agreesWith(sony));
+}
+
+TEST_CASE("A programme frame fits the table when it lies within its chapter on a side the table has", "[DiscToc]") {
+    DiscToc toc;
+    toc.addLine(1, c_first, 0, 273, 0);
+    toc.addLine(3, c_last, 17, 42239, 0);
+    toc.addLine(5, c_chapter, 0, 0, 0);
+    toc.addLine(6, c_chapter, 1, 235, 0);
+    toc.addLine(7, c_chapter, 2, 1586, 0);
+    toc.addLine(22, c_chapter, 17, 40383, 0);
+    REQUIRE(toc.fitsFrame(1, 1, 235));
+    REQUIRE(toc.fitsFrame(1, 1, 1585));
+    REQUIRE(!toc.fitsFrame(1, 1, 1586));
+    REQUIRE(!toc.fitsFrame(1, 1, 234));
+    REQUIRE(toc.fitsFrame(1, 2, 1586));
+    REQUIRE(toc.fitsFrame(1, 2, 30000)); // chapter 3's start is not known: nothing ends chapter 2
+    REQUIRE(toc.fitsFrame(1, 9, 20000)); // chapter 9's start is not known either
+    REQUIRE(toc.fitsFrame(1, 17, 42239));
+    REQUIRE(!toc.fitsFrame(1, 17, 42240)); // past the side's last frame
+    REQUIRE(!toc.fitsFrame(1, 18, 42000)); // past the side's last chapter
+    REQUIRE(!toc.fitsFrame(2, 1, 235));    // a side the table does not have
+    REQUIRE(!DiscToc().fitsFrame(1, 0, 0));
+}

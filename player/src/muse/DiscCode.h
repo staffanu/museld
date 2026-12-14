@@ -13,7 +13,7 @@
 // field; EP 0 532 277 describes the table of contents it announces):
 //
 //   MODE  PF (1 = the frame carries part of the TOC), SZ (20 cm), DF (CLV),
-//         SD, FVN (2 bits, 00 = this format), TA (the disc has a TOC
+//         SD (side 2), FVN (2 bits, 00 = this format), TA (the disc has a TOC
 //         signal), TVN (TOC format, 00 = the standard's annex A)
 //   CADR  CF (the chapter numbers continue from side 1 to side 2), then on
 //         the lead-in TCN, the side's chapter count, and on the programme
@@ -60,6 +60,8 @@ public:
     [[nodiscard]] std::optional<int> frameInChapter() const { return trackType() == eLeadIn ? std::nullopt : std::make_optional(m_fadr2 & 0x3ffff); }
     // TA: the disc carries a table of contents (in the lead-in's PF frames)
     [[nodiscard]] bool hasToc() const { return m_mode & 0x02; }
+    // SD: the side the frame is on, 1 or 2, as the table of contents numbers them
+    [[nodiscard]] int side() const { return (m_mode & 0x10) ? 2 : 1; }
 
 private:
     enum TrackType { eLeadIn = 0, eProgramme = 1, eLeadOut = 3 };

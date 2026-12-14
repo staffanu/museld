@@ -39,6 +39,7 @@
 #include "Decoder.h"
 #include "PositionSearch.h"
 #include "PlayerState.h"
+#include "muse/DiscCode.h"
 #include "PlayerActions.h"
 #include "OsdOverlay.h"
 #include "FrameBlitter.h"
@@ -194,10 +195,14 @@ struct LiveSubtitleFeed {
     }
 };
 
+// Fields in a row whose MUSE disc code does not fit the table of contents
+// kept before the table is taken for another disc's (five frames: a misread
+// code or two around a search landing must not drop it)
+static constexpr int c_disc_toc_misfit_fields = 10;
+
 #ifdef HAVE_OCR
 // The bottom fraction of the frame the OCR watches for burned-in subtitles
 static constexpr double c_ocr_band_fraction = 0.28;
-
 // Locates the detection and recognition models in the --ocr directory: the
 // .onnx files whose names contain "det" and "rec".
 static std::pair<std::string, std::string> findOcrModels(const std::string &dir) {
@@ -1012,13 +1017,36 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
             }
 
             // The MUSE table of contents, from the lead-in: kept, and logged
-            // when it arrives or a better read of it comes
-            if (const auto &toc = state.last_decoded.disc_toc;
-                toc && (!state.disc_toc || toc->linesRead() > state.disc_toc->linesRead())) {
-                state.disc_toc = toc;
-                for (const auto &line : toc->asStrings())
-                    log.info(eApplication, line);
-                setContentsPage(menu, contents_page, state, reader_controls, log);
+            // when it arrives or a better read of it comes.  A lead-in whose
+            // table disagrees with the one kept is another disc's (a capture
+            // of several discs, a live input over a disc change) and replaces
+            // it whatever its read, and a run of programme frames that do not
+            // fit the table kept (past the side's last frame, or outside their
+            // chapter's span) drops it, for a cut straight into another disc's
+            // programme.  A player's own searches and side changes leave the
+            // table alone: the same disc stays consistent with its own table.
+            if (const auto &toc = state.last_decoded.disc_toc; toc) {
+                const bool other_disc = state.disc_toc && !toc->agreesWith(*state.disc_toc);
+                if (!state.disc_toc || other_disc || toc->linesRead() > state.disc_toc->linesRead()) {
+                    if (other_disc)
+                        log.info(eApplication, "another disc's table of contents replaces the one kept");
+                    state.disc_toc = toc;
+                    state.disc_toc_misfits = 0;
+                    for (const auto &line : toc->asStrings())
+                        log.info(eApplication, line);
+                    setContentsPage(menu, contents_page, state, reader_controls, log);
+                }
+            } else if (const auto code = std::dynamic_pointer_cast<const DiscCode>(state.last_decoded.disc_info);
+                       state.disc_toc && code && code->chapter() && code->frameNumber()) {
+                if (state.disc_toc->fitsFrame(code->side(), *code->chapter(), *code->frameNumber()))
+                    state.disc_toc_misfits = 0;
+                else if (++state.disc_toc_misfits >= c_disc_toc_misfit_fields) {
+                    log.info(eApplication, std::format("the disc code ({}) does not fit the table of contents kept: another disc, table dropped",
+                                                       code->asStrings().back()));
+                    state.disc_toc = nullptr;
+                    state.disc_toc_misfits = 0;
+                    setContentsPage(menu, contents_page, state, reader_controls, log);
+                }
             }
 
             // Scripted export: decode until the requested stream position is reached

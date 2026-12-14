@@ -122,7 +122,13 @@ Last revised 2026-11-23.
   the position search does not use it yet (it could land on a chapter without probing).
   Unit test with both discs' words.  Regression identical.  The same day: the menu's Contents
   page lists it (sides and chapters with start time and frame; select searches for the frame)
-  and the V display carries its summary line.
+  and the V display carries its summary line.  And a disc change within one input (several
+  discs in a capture, a live ADC over a swap) refreshes it: a lead-in whose table disagrees
+  with the kept one replaces it, five frames of programme code that do not fit it drop it;
+  signal loss was considered and rejected as a trigger, since a player's remote searches and
+  side changes lose the carrier and land in the programme, with no lead-in to refill from.
+  Checked on spliced m16 dumps (River lead-in then Sony lead-in: replaced; River lead-in then
+  Sony programme end: dropped at the fifth frame) and on the Sony start alone (kept).
 - 2026-12-05: MUSE click repair (commit on this date).  The 2026-11-19 item: white-on-black
   titles on a weak-carrier capture (a Top Gun side from an HLD-X9) showed black breaks across
   the strokes, one- or two-sample impulses of either polarity from the demodulator's cycle

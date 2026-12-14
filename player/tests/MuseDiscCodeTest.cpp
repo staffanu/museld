@@ -34,6 +34,8 @@ TEST_CASE("A MUSE CAV disc shows its frame only", "[DiscCode]") {
     REQUIRE(code.frameNumber() == 3485);
     REQUIRE(code.frameInChapter() == 1200);
     REQUIRE(code.hasToc());
+    REQUIRE(code.side() == 1);
+    REQUIRE(DiscCode(c_has_toc | 0x10, 3, c_programme | 3485, 1200).side() == 2);
     REQUIRE(!code.pictureStop());
     REQUIRE(DiscCode(c_has_toc, 3, c_programme | 3485, 0x80000).asStrings()[1] == "Chapter 3 Frame 3485 Stop");
     REQUIRE(DiscCode(c_has_toc, 3, c_programme | 3485, 0x80000).pictureStop());

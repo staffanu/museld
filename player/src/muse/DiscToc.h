@@ -57,6 +57,16 @@ public:
     [[nodiscard]] std::optional<int> chapterStartFrame(int side, int chapter) const;
     [[nodiscard]] bool hasExtendedData() const { return m_extended_data; }
 
+    // Whether the other table agrees with this one wherever both have a
+    // value: a partial read of the same lead-in does, another disc's table
+    // does not (a disc change, which replaces the table kept)
+    [[nodiscard]] bool agreesWith(const DiscToc &other) const;
+    // Whether a programme frame belongs to the disc this table describes: on
+    // a side the table has, not past that side's last frame, and within the
+    // span of its chapter where the table knows it.  Frames that do not fit,
+    // several in a row, mean the table is another disc's.
+    [[nodiscard]] bool fitsFrame(int side, int chapter, int frame) const;
+
     // For the log and the display: the sides on the first line, the chapter
     // starts of each side on the following
     [[nodiscard]] std::vector<std::string> asStrings() const;

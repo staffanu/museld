@@ -46,9 +46,13 @@ struct PlayerState {
     float tint_degrees = 0.0f; // NTSC/PAL: the chroma hue rotation, a TV's tint control
     bool show_disc_code = false;
     // The MUSE disc's table of contents, kept from the most complete lead-in
-    // frame seen in this run (every chapter's start frame: a position search
-    // could land on a chapter from it instead of probing)
+    // frame seen of the disc playing (every chapter's start frame: a position
+    // search could land on a chapter from it instead of probing).  A lead-in
+    // whose table disagrees with it is another disc's and replaces it, and so
+    // many programme frames in a row that do not fit it drop it: a capture
+    // holding several discs, or a live input over a disc change
     std::shared_ptr<const DiscToc> disc_toc;
+    int disc_toc_misfits = 0; // the fields in a row whose disc code did not fit disc_toc
     int zoom_factor = 1;
     std::pair<double, double> zoom_center{0.5, 0.5};
     AspectMode aspect_mode = AspectMode::eNormal;

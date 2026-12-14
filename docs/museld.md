@@ -720,7 +720,10 @@ lines, in the format of the patent in the references: each side's first and last
 last frame, and every chapter's first frame.  museld reads it from any lead-in frame it
 decodes, which a capture started from standstill begins with, logs it (`--log M3`), shows its
 summary on the disc code display (V) and lists its chapters on the menu's Contents page, from
-which a chapter is reached by its first frame.
+which a chapter is reached by its first frame.  The table is kept for as long as the disc
+plays, through the player's own searches and side changes; when another disc follows in the
+same capture or on a live input, its lead-in's table replaces the one kept, and failing a
+lead-in, a run of programme frames the table cannot account for drops it.
 
 ### Data flow — NTSC
 
