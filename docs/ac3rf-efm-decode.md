@@ -155,12 +155,46 @@ offset, colour table loads and a transparent colour that the video shows through
 at alpha 0 (the border ring included, which a player shows only partly), whenever it has
 changed and then stood still for half a second, or has been changing for five seconds, so a
 subtitle gives one file and a karaoke picture a few; `<prefix>.txt` lists the files with the
-time of each and when the screen last changed. The first file is the blank screen at time
-zero, so the sequence starts with the audio, and `<prefix>.ffconcat` is an ffmpeg concat script
-that shows each file until the next and the last to the end of the stream: with the decoded
-audio it gives a movie to scrub through (see the example below). The summary counts the packs
-drawn and the packs refused (an unknown instruction or a tile position off the screen, which
-is what a misread pack usually becomes).
+time of each and when the screen last changed. The summary counts the packs drawn and the
+packs refused (an unknown instruction or a tile position off the screen, which is what a
+misread pack usually becomes).
+
+### A movie of the screens
+
+To scrub through the graphics against the sound, make a movie of the PNG files. The tool does not
+link FFmpeg, so instead of writing the movie it writes `<prefix>.ffconcat`, a script for ffmpeg's
+concat demuxer that puts every screen at its time in the stream:
+
+```
+ffconcat version 1.0
+file 'screen-0000-00000.000.png'
+duration 12.586667
+file 'screen-0001-00012.587.png'
+duration 3.320000
+file 'screen-0002-00015.907.png'
+duration 4.106667
+```
+
+The format is plain text: the header line, then for each file a `file` line with its name and a
+`duration` line with the seconds it shows before the next. A PNG is a single frame, so the
+duration stretches it over the time until the screen changed again; the first file is always the
+blank screen at time zero, so the movie starts with the audio, and the last file's duration runs
+to the end of the EFM stream. The names are relative to the script's directory (ffmpeg looks for
+them there, and refuses absolute paths unless given `-safe 0`), which is why the PNG files and the
+script belong together. The script is the `-i` input of an ffmpeg run, and the decoded audio
+(`--output-filename`, 16-bit stereo at 44.1 kHz) the second:
+
+```bash
+ac3rf-efm-decode --efm-rf --graphics-filename graphics/screen --output-filename disc.pcm capture.ldf
+ffmpeg -i graphics/screen.ffconcat -f s16le -ar 44100 -ac 2 -i disc.pcm -c:v png -c:a flac graphics.mkv
+```
+
+`-c:v png` keeps every frame as it is, transparency included, and every frame is a key frame, so
+seeking is exact; `-c:a flac` keeps the audio lossless. For a file that plays in a browser, encode
+instead with `-c:v libvpx-vp9 -pix_fmt yuva420p -c:a libopus graphics.webm` (VP9 with alpha), or
+drop the transparency with `-c:v libx264 -pix_fmt yuv420p -c:a aac graphics.mp4`. The video and
+audio come out the same length when the capture was decoded whole; a capture whose EFM track
+locks late starts the audio at the lock, as it does the screens, so they stay aligned.
 
 The summary ends the file: the counts of blocks, Q frames read and failed, ADR modes and control
 words seen; the table of contents (first and last track, disc type, lead-out, every track's
@@ -248,8 +282,7 @@ ac3rf-efm-decode --efm-rf --subcode-filename disc.sub --output-filename disc.pcm
 ```
 
 Draw the graphics of a CD+G disc or a laserdisc's LD-G subtitles as PNG files beside the audio,
-then make a movie of them with the audio (PNG frames keep the transparency, FLAC the audio;
-the script's durations put every screen at its time in the stream):
+then make a movie of them with the audio (see **A movie of the screens** above):
 
 ```bash
 ac3rf-efm-decode --efm-rf --graphics-filename graphics/screen --output-filename disc.pcm capture.ldf

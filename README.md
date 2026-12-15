@@ -81,6 +81,9 @@ A CLI and reusable C++ library for decoding:
 - **EFM**: digital CD audio, using CIRC Reed-Solomon error correction. Works for RF signals from
   Laserdiscs or CD players. DTS on Laserdiscs is also EFM-encoded.
 - **AC3-RF**: QPSK-modulated AC3 surround audio at 2.88 MHz carrier, as stored on Laserdiscs.
+- **The EFM subcode**: the table of contents, track positions, catalogue number, ISRCs and
+  CD-TEXT as a text dump, and the CD+G graphics (karaoke discs, the LD-G subtitle track of
+  some laserdiscs) drawn to PNG files, with a script for ffmpeg to make a movie of them.
 
 See **[docs/ac3rf-efm-decode.md](docs/ac3rf-efm-decode.md)** for the CLI reference, and
 **[docs/ac3rf-decoding.md](docs/ac3rf-decoding.md)** for a detailed explanation of how AC3-RF
