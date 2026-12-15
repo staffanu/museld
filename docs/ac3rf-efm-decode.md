@@ -108,7 +108,7 @@ output file in effect, the output is appended.
 | `--t-values-output-filename <file>` | Write EFM t-values (run lengths between NRZI transitions) as one unsigned byte per value — the same format as ld-decode `.efm` files. Values are kept in the EFM-legal range 3–11 without changing the total bit count (short runs are merged into the next run, long dropout runs are split into legal chunks), so consumers never lose 588-bit frame alignment. |
 | `--circ-debug-filename <file>` | Write the CIRC decoder's frame-by-frame debug dump (data and erasure flags before and after C1 and C2) to a text file. |
 | `--subcode-filename <file>` | Write the EFM subcode as text, a line per Q frame and per R-W pack holding something, with a summary at the end (see **Subcode** below). The summary also goes to the log at info level. |
-| `--graphics-filename <prefix>` | Write the CD+G screen drawn by the subcode's graphics packs as `<prefix>-NNNN-<seconds>.png` each time it has changed and stood still for half a second (or kept changing for five seconds), with the list of files in `<prefix>.txt` (see **Subcode** below). |
+| `--graphics-filename <prefix>` | Write the CD+G screen drawn by the subcode's graphics packs as `<prefix>-NNNN-<seconds>.png` each time it has changed and stood still for half a second (or kept changing for five seconds), with the list of files in `<prefix>.txt` and an ffconcat script `<prefix>.ffconcat` for ffmpeg to make a movie of them on the audio's timeline (see **Subcode** below). |
 
 The reclock debug file contains binary float triples: the symbol sample used by the Mueller-Müller
 timing detector, the computed timing error, and the loop's step adjustment as a fraction of the
@@ -155,9 +155,12 @@ offset, colour table loads and a transparent colour that the video shows through
 at alpha 0 (the border ring included, which a player shows only partly), whenever it has
 changed and then stood still for half a second, or has been changing for five seconds, so a
 subtitle gives one file and a karaoke picture a few; `<prefix>.txt` lists the files with the
-time of each and when the screen last changed. The summary counts the packs drawn and the
-packs refused (an unknown instruction or a tile position off the screen, which is what a
-misread pack usually becomes).
+time of each and when the screen last changed. The first file is the blank screen at time
+zero, so the sequence starts with the audio, and `<prefix>.ffconcat` is an ffmpeg concat script
+that shows each file until the next and the last to the end of the stream: with the decoded
+audio it gives a movie to scrub through (see the example below). The summary counts the packs
+drawn and the packs refused (an unknown instruction or a tile position off the screen, which
+is what a misread pack usually becomes).
 
 The summary ends the file: the counts of blocks, Q frames read and failed, ADR modes and control
 words seen; the table of contents (first and last track, disc type, lead-out, every track's
@@ -244,10 +247,13 @@ Read a CD's or a laserdisc's subcode (table of contents, track positions, CD-TEX
 ac3rf-efm-decode --efm-rf --subcode-filename disc.sub --output-filename disc.pcm capture.ldf
 ```
 
-Draw the graphics of a CD+G disc or a laserdisc's LD-G subtitles as PNG files beside the audio:
+Draw the graphics of a CD+G disc or a laserdisc's LD-G subtitles as PNG files beside the audio,
+then make a movie of them with the audio (PNG frames keep the transparency, FLAC the audio;
+the script's durations put every screen at its time in the stream):
 
 ```bash
 ac3rf-efm-decode --efm-rf --graphics-filename graphics/screen --output-filename disc.pcm capture.ldf
+ffmpeg -i graphics/screen.ffconcat -f s16le -ar 44100 -ac 2 -i disc.pcm -c:v png -c:a flac graphics.mkv
 ```
 
 Write EFM timing recovery debug data for analysis in Octave/Python:

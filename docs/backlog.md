@@ -124,7 +124,9 @@ Last revised 2026-11-23.
   border presets, tile blocks set and XOR, scroll preset and copy with the display offset,
   colour tables, the transparent colour) on the 300 x 216 screen of indices, rendered as RGBA;
   the subcode decoder draws the packs as they come, `ac3rf-efm-decode --graphics-filename`
-  writes a PNG when the screen has changed and settled.  Written from the format on synthetic
+  writes a PNG when the screen has changed and settled, the blank screen at time zero first,
+  and an ffconcat script that ffmpeg muxes with the decoded audio into a movie to scrub
+  (no new dependency in the CLI).  Written from the format on synthetic
   packs (the unit test) before any disc with graphics was at hand: the CD+G pressing of Anita
   Baker's Rapture and three late Pioneer Japan laserdiscs with an LD-G subtitle track (PILF-2280
   Eraser, PILF-2787 Star Trek: Insurrection, PILF-2830 The Phantom Menace) are to be captured;

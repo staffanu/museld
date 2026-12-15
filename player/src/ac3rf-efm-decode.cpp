@@ -85,6 +85,9 @@ struct SubcodeDump {
 // graphics packs draw (karaoke CD+G, a laserdisc's LD-G subtitles), written
 // as a PNG whenever it has changed and then stood still for half a second,
 // or has been changing for five seconds, with an index of the files written
+// and an ffconcat script (the blank screen at time zero first, each file
+// shown until the next) that ffmpeg turns into a movie on the audio's
+// timeline
 struct GraphicsDump {
     static constexpr int64_t c_settle_frames = 7350 / 2, c_continuous_frames = 5 * 7350;
     std::string prefix;
@@ -92,6 +95,8 @@ struct GraphicsDump {
     uint64_t written_version = 0;
     int64_t written_frame = -1;
     int count = 0;
+    int64_t last_frame = 0;                             // the EFM frame count of the last block seen
+    std::vector<std::pair<double, std::string>> frames; // time, file name
 
     explicit GraphicsDump(const std::optional<std::string> &filename) {
         if (!filename)
@@ -112,26 +117,49 @@ struct GraphicsDump {
     void onBlock(const EfmDecoder &decoder, int64_t efm_frame, bool final) {
         const auto &sc = decoder.subcode();
         const auto &screen = sc.graphicsScreen();
+        last_frame = std::max(last_frame, efm_frame);
+        if (written_frame < 0) // the blank screen at time zero, the movie's first frame
+            write(screen, 0, sc.graphics().last_change_frame);
         if (screen.version() == written_version)
             return;
         const int64_t since_change = efm_frame - sc.graphics().last_change_frame;
         const int64_t since_written = written_frame < 0 ? INT64_MAX : efm_frame - written_frame;
         if (!final && since_change < c_settle_frames && since_written < c_continuous_frames)
             return;
-        const std::string name = std::format("{}-{:04d}-{:09.3f}.png", prefix, ++count, efm_frame / 7350.0);
+        write(screen, efm_frame, sc.graphics().last_change_frame);
+    }
+    void write(const CdGraphics &screen, int64_t efm_frame, int64_t last_change_frame) {
+        const std::string name = std::format("{}-{:04d}-{:09.3f}.png", prefix, count++, efm_frame / 7350.0);
         const auto rgba = screen.renderRgba();
         if (!stbi_write_png(name.c_str(), CdGraphics::c_width, CdGraphics::c_height, 4, rgba.data(), CdGraphics::c_width * 4))
             throw std::runtime_error(std::format("Unable to write {}", name));
         fprintf(index, "%9.3f %s (%lld packs drawn, changed at %.3f s)\n", efm_frame / 7350.0, name.c_str(),
-                (long long)screen.packsApplied(), sc.graphics().last_change_frame / 7350.0);
+                (long long)screen.packsApplied(), std::max<int64_t>(last_change_frame, 0) / 7350.0);
+        frames.emplace_back(efm_frame / 7350.0, name);
         written_version = screen.version();
         written_frame = efm_frame;
     }
     void finish(Logger &logger, const EfmDecoder &decoder) {
         if (!index)
             return;
-        onBlock(decoder, decoder.subcode().blocks() * 98, true);
-        logger.info(eAudio, std::format("Graphics: {} screen{} written as {}-NNNN-<seconds>.png", count, count == 1 ? "" : "s", prefix));
+        const int64_t end_frame = last_frame;
+        onBlock(decoder, end_frame, true);
+        // The ffconcat script: each screen shown until the next, the last to
+        // the end of the stream; the file names relative to the script's
+        // directory, where ffmpeg looks for them
+        const std::string script_name = prefix + ".ffconcat";
+        FILE *script = fopen(script_name.c_str(), "w");
+        if (!script)
+            throw std::runtime_error(std::format("Unable to open {}: {}", script_name, strerror(errno)));
+        fprintf(script, "ffconcat version 1.0\n");
+        for (size_t i = 0; i < frames.size(); i++) {
+            const double next = i + 1 < frames.size() ? frames[i + 1].first : end_frame / 7350.0;
+            fprintf(script, "file '%s'\nduration %.6f\n", std::filesystem::path(frames[i].second).filename().c_str(),
+                    std::max(next - frames[i].first, 1.0 / 75));
+        }
+        fclose(script);
+        logger.info(eAudio, std::format("Graphics: {} screen{} written as {}-NNNN-<seconds>.png, the blank start included; "
+                                        "ffmpeg -i {} makes a movie of them", count, count == 1 ? "" : "s", prefix, script_name));
     }
 };
 
@@ -598,7 +626,9 @@ int main(int argc, char *argv[]) {
                    "Write the CD+G screen the subcode's graphics packs draw (a karaoke CD+G disc, a "
                    "laserdisc's LD-G subtitles) as PREFIX-NNNN-<seconds>.png, 300 x 216 RGBA with the "
                    "transparent colour at alpha 0, each time it has changed and stood still for half "
-                   "a second (or kept changing for five), with the list of files in PREFIX.txt", [&] () -> void {
+                   "a second (or kept changing for five), with the list of files in PREFIX.txt and an "
+                   "ffconcat script PREFIX.ffconcat on the audio's timeline for ffmpeg to make a movie "
+                   "of them", [&] () -> void {
         efm_graphics_filename = *(it++);
     });
     options.option("--circ-debug-filename", "FILE",
