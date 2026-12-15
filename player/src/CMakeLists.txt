@@ -23,6 +23,7 @@ add_library(ac3rf STATIC
     efm/EfmDemodulator.cpp efm/EfmDemodulator.h
     efm/EfmDecoder.cpp efm/EfmDecoder.h
     efm/SubcodeDecoder.cpp efm/SubcodeDecoder.h
+    efm/CdGraphics.cpp efm/CdGraphics.h
     efm/TwoChannelSample.h
     efm/TimingRecovery.cpp efm/TimingRecovery.h
     efm/FractionalResampler.cpp efm/FractionalResampler.h
@@ -195,6 +196,7 @@ if(BUILD_AC3RF_DECODE)
 
     target_include_directories(ac3rf-efm-decode PRIVATE ${MUSELD_FLAC_INCLUDE_DIRS} ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/httplib
+        ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb
         ${CMAKE_CURRENT_SOURCE_DIR}/../third_party)
     target_link_options(ac3rf-efm-decode PRIVATE "-L/usr/local/lib")
     target_link_libraries(ac3rf-efm-decode

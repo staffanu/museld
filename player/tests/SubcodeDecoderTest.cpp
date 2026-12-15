@@ -194,6 +194,7 @@ TEST_CASE("Graphics packs are counted by instruction", "[SubcodeDecoder]") {
     auto block = blockWithQ(positionFrame(0, 1, bcd(1), 1, 0, 0, 10, 0, 2, 10));
     block[0] |= 0x09; // mode 1 item 1: CD+G
     block[1] |= 1;    // memory preset
+    block[4] |= 5;    // to colour 5
     block[24] |= 0x09;
     block[25] |= 6; // a tile block
     sc.addBlock(block, 98);
@@ -201,5 +202,9 @@ TEST_CASE("Graphics packs are counted by instruction", "[SubcodeDecoder]") {
     REQUIRE(sc.graphics().by_instruction.at(1) == 1);
     REQUIRE(sc.graphics().by_instruction.at(6) == 1);
     REQUIRE(sc.rwPacksByMode().at(1) == 2);
-    REQUIRE(sc.summary().back() == "  graphics instructions 1: 1, 6: 1");
+    const auto summary = sc.summary();
+    REQUIRE(summary[summary.size() - 2] == "  graphics instructions 1: 1, 6: 1");
+    REQUIRE(summary.back() == "  graphics screen: 2 packs drawn, 0 refused, last change at 0.013 s");
+    REQUIRE(sc.graphicsScreen().packsApplied() == 2);
+    REQUIRE(sc.graphics().last_change_frame == 98);
 }

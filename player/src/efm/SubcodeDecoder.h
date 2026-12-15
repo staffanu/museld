@@ -7,11 +7,14 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
+
+#include "CdGraphics.h"
 
 // The subcode of a CD or a laserdisc's digital sound track (IEC 60908 clause
 // 17 and its annexes; IEC 60857 amendment 2 for the laserdisc's use of it):
@@ -43,9 +46,10 @@
 // The decoder takes the blocks as the EFM decoder frames them, keeps every
 // Q frame whose CRC passes, builds the table of contents and the program
 // area's track list, the catalogue number, the ISRCs and the CD-TEXT, counts
-// the R-W packs by kind, and writes one line per Q frame (and per non-empty
-// R-W pack) to a dump file when given one.  The graphics packs' own parity
-// (Reed-Solomon over GF(64), interleaved across packs) is not checked here.
+// the R-W packs by kind, draws the CD+G packs on a `CdGraphics` screen, and
+// writes one line per Q frame (and per non-empty R-W pack) to a dump file when
+// given one.  The graphics packs' own parity (Reed-Solomon over GF(64),
+// interleaved across packs) is not checked here.
 class SubcodeDecoder {
 public:
     struct Time {
@@ -108,6 +112,9 @@ public:
     struct GraphicsStats {
         int64_t packs = 0;
         std::map<int, int64_t> by_instruction; // CD+G instruction (1 memory preset, 2 border, 6/38 tiles, 20/24 scroll, 28 transparent, 30/31 palette)
+        int64_t line_graphics = 0;             // item 0 packs, not drawn
+        int64_t refused = 0;                   // CD+G packs the screen did not understand
+        int64_t last_change_frame = -1;        // the EFM frame count of the block that last changed the screen
     };
 
     SubcodeDecoder();
@@ -121,6 +128,9 @@ public:
     // Every Q frame line (and every R-W pack that holds something) goes to
     // this file as it is read; the caller owns the file
     void setDumpFile(FILE *file) { m_dump = file; }
+    // Called after every block with its EFM frame count, for a caller that
+    // follows the graphics screen as it is drawn
+    void setBlockObserver(std::function<void(int64_t efm_frame)> observer) { m_observer = std::move(observer); }
 
     [[nodiscard]] int64_t blocks() const { return m_blocks; }
     [[nodiscard]] int64_t qCrcFailures() const { return m_q_crc_failures; }
@@ -135,6 +145,8 @@ public:
     using TextKey = std::tuple<int, int, int>;
     [[nodiscard]] const std::map<TextKey, std::string> &cdText() const { return m_text; }
     [[nodiscard]] const GraphicsStats &graphics() const { return m_graphics; }
+    // The CD+G screen as the packs so far have drawn it
+    [[nodiscard]] const CdGraphics &graphicsScreen() const { return m_screen; }
     [[nodiscard]] const std::map<int, int64_t> &rwPacksByMode() const { return m_rw_modes; }
 
     // What was read, for the log and the end of the dump
@@ -150,6 +162,7 @@ private:
     void dump(const std::string &line);
 
     FILE *m_dump = nullptr;
+    std::function<void(int64_t)> m_observer;
     int64_t m_blocks = 0;
     int64_t m_q_crc_failures = 0;
     int64_t m_q_frames = 0;
@@ -166,6 +179,7 @@ private:
     std::map<TextKey, std::string> m_text;
     int64_t m_text_packs = 0, m_text_crc_failures = 0;
     GraphicsStats m_graphics;
+    CdGraphics m_screen;
     std::map<int, int64_t> m_rw_modes;
 };
 

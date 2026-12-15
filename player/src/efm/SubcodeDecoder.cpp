@@ -167,6 +167,8 @@ void SubcodeDecoder::addBlock(const std::array<uint8_t, 96> &symbols, int64_t ef
             p_bits++;
     handleQ(symbols, p_bits > 48, efm_frame);
     handleRw(symbols, efm_frame, erased);
+    if (m_observer)
+        m_observer(efm_frame);
 }
 
 void SubcodeDecoder::handleQ(const std::array<uint8_t, 96> &symbols, bool pause, int64_t efm_frame) {
@@ -290,7 +292,16 @@ void SubcodeDecoder::handleRw(const std::array<uint8_t, 96> &symbols, int64_t ef
             case 1: { // graphics: line graphics (item 0), CD+G (1), CD+EG (2)
                 const int instruction = p[1] & 0x3f;
                 m_graphics.packs++;
-                m_graphics.by_instruction[instruction]++;
+                if (item == 0)
+                    m_graphics.line_graphics++;
+                else {
+                    m_graphics.by_instruction[instruction]++;
+                    const uint64_t version = m_screen.version();
+                    if (!m_screen.applyPack(p))
+                        m_graphics.refused++;
+                    else if (m_screen.version() != version)
+                        m_graphics.last_change_frame = efm_frame;
+                }
                 if (m_dump) {
                     std::string data;
                     for (int i = 4; i < 20; i++)
@@ -439,6 +450,12 @@ std::vector<std::string> SubcodeDecoder::summary() const {
         for (const auto &[i, n] : m_graphics.by_instruction)
             instr += std::format("{}{}: {}", instr.empty() ? "" : ", ", i, n);
         out.push_back(std::format("  graphics instructions {}", instr));
+        std::string drawn = std::format("  graphics screen: {} packs drawn, {} refused", m_screen.packsApplied(), m_graphics.refused);
+        if (m_graphics.line_graphics)
+            drawn += std::format(", {} line graphics packs not drawn", m_graphics.line_graphics);
+        if (m_graphics.last_change_frame >= 0)
+            drawn += std::format(", last change at {:.3f} s", m_graphics.last_change_frame / 7350.0);
+        out.push_back(drawn);
     }
     return out;
 }

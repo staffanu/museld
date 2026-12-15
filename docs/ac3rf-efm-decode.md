@@ -108,6 +108,7 @@ output file in effect, the output is appended.
 | `--t-values-output-filename <file>` | Write EFM t-values (run lengths between NRZI transitions) as one unsigned byte per value — the same format as ld-decode `.efm` files. Values are kept in the EFM-legal range 3–11 without changing the total bit count (short runs are merged into the next run, long dropout runs are split into legal chunks), so consumers never lose 588-bit frame alignment. |
 | `--circ-debug-filename <file>` | Write the CIRC decoder's frame-by-frame debug dump (data and erasure flags before and after C1 and C2) to a text file. |
 | `--subcode-filename <file>` | Write the EFM subcode as text, a line per Q frame and per R-W pack holding something, with a summary at the end (see **Subcode** below). The summary also goes to the log at info level. |
+| `--graphics-filename <prefix>` | Write the CD+G screen drawn by the subcode's graphics packs as `<prefix>-NNNN-<seconds>.png` each time it has changed and stood still for half a second (or kept changing for five seconds), with the list of files in `<prefix>.txt` (see **Subcode** below). |
 
 The reclock debug file contains binary float triples: the symbol sample used by the Mueller-Müller
 timing detector, the computed timing error, and the loop's step adjustment as a fraction of the
@@ -145,11 +146,25 @@ mode; packs of zeros, of ones (which some pressings leave the unused channels at
 a symbol the EFM decoder could not read are only counted. The graphics packs' own
 Reed-Solomon parity is not checked.
 
+The graphics packs are also drawn. CD+G (the TV graphics of karaoke discs, and of the LD-G
+subtitle track on late laserdiscs with digital sound) is a 300 by 216 pixel screen of 4-bit
+colour indices into a 16-colour palette, drawn in 6 by 12 pixel tiles with memory and border
+presets, two-colour tile blocks (set or exclusive-ored), scrolls by a tile with a fine display
+offset, colour table loads and a transparent colour that the video shows through.
+`--graphics-filename` writes the screen as a PNG, 300 by 216 RGBA with the transparent colour
+at alpha 0 (the border ring included, which a player shows only partly), whenever it has
+changed and then stood still for half a second, or has been changing for five seconds, so a
+subtitle gives one file and a karaoke picture a few; `<prefix>.txt` lists the files with the
+time of each and when the screen last changed. The summary counts the packs drawn and the
+packs refused (an unknown instruction or a tile position off the screen, which is what a
+misread pack usually becomes).
+
 The summary ends the file: the counts of blocks, Q frames read and failed, ADR modes and control
 words seen; the table of contents (first and last track, disc type, lead-out, every track's
 start and control bits); the tracks seen in the program area with their index range and
 absolute time extent; the catalogue number and ISRCs; the CD-TEXT assembled per block
-(language), type and track; and the R-W packs by kind.
+(language), type and track; the R-W packs by kind; and the graphics packs by instruction, drawn
+and refused.
 
 ## Examples
 
@@ -227,6 +242,12 @@ Read a CD's or a laserdisc's subcode (table of contents, track positions, CD-TEX
 
 ```bash
 ac3rf-efm-decode --efm-rf --subcode-filename disc.sub --output-filename disc.pcm capture.ldf
+```
+
+Draw the graphics of a CD+G disc or a laserdisc's LD-G subtitles as PNG files beside the audio:
+
+```bash
+ac3rf-efm-decode --efm-rf --graphics-filename graphics/screen --output-filename disc.pcm capture.ldf
 ```
 
 Write EFM timing recovery debug data for analysis in Octave/Python:

@@ -118,7 +118,20 @@ Last revised 2026-11-23.
   `EfmDecoder::subcode()` for the player, which uses nothing of it yet.  Checked on the
   Jurassic Park CD capture (16-track TOC, lead-out 70:22:55, R-W all ones), Alien and Empire
   (ADR 4 chapters) and The Big Day (empty Q).  Open: the player could show the EFM track's
-  TOC and position; a CD+G/LD-G renderer; the graphics parity.
+  TOC and position (the TOC is also what a freedb or MusicBrainz disc ID is computed from, so
+  the titles could come from the network); the graphics parity.
+- 2026-12-15: the CD+G screen (`efm/CdGraphics`): every TV-graphics instruction (memory and
+  border presets, tile blocks set and XOR, scroll preset and copy with the display offset,
+  colour tables, the transparent colour) on the 300 x 216 screen of indices, rendered as RGBA;
+  the subcode decoder draws the packs as they come, `ac3rf-efm-decode --graphics-filename`
+  writes a PNG when the screen has changed and settled.  Written from the format on synthetic
+  packs (the unit test) before any disc with graphics was at hand: the CD+G pressing of Anita
+  Baker's Rapture and three late Pioneer Japan laserdiscs with an LD-G subtitle track (PILF-2280
+  Eraser, PILF-2787 Star Trek: Insurrection, PILF-2830 The Phantom Menace) are to be captured;
+  the first look at their packs decides the player's LD-G subtitle track (the screen drawn over
+  the picture as the subtitle overlay is, not text) and whether the GF(64) parity is needed on a
+  laserdisc's noisier track.  The sign of the display offset (the picture moved up and left by
+  it) is the convention chosen, to be checked on a scrolling karaoke disc.
 - 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines
   of the same lead-in frames that announce the side (not in frames with PF set on line 564,
   which turned out to be transit frames with nothing in them): 128 words in line 564's format

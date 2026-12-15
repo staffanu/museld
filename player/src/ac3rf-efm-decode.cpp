@@ -32,6 +32,19 @@
 #include <cassert>
 #include "efm/EfmDemodulator.h"
 #include "efm/EfmDecoder.h"
+#include "efm/CdGraphics.h"
+
+// The vendored stb_image_write uses sprintf() in its HDR writer (never called
+// here); macOS deprecates it
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+#include "stb_image_write.h"
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 #include "efm/TwoChannelSample.h"
 #include "efm/EfmPcmProcessor.h"
 #include "CliOptions.h"
@@ -68,6 +81,60 @@ struct SubcodeDump {
     }
 };
 
+// The graphics dump of --graphics-filename: the CD+G screen the subcode's
+// graphics packs draw (karaoke CD+G, a laserdisc's LD-G subtitles), written
+// as a PNG whenever it has changed and then stood still for half a second,
+// or has been changing for five seconds, with an index of the files written
+struct GraphicsDump {
+    static constexpr int64_t c_settle_frames = 7350 / 2, c_continuous_frames = 5 * 7350;
+    std::string prefix;
+    FILE *index = nullptr;
+    uint64_t written_version = 0;
+    int64_t written_frame = -1;
+    int count = 0;
+
+    explicit GraphicsDump(const std::optional<std::string> &filename) {
+        if (!filename)
+            return;
+        prefix = *filename;
+        const std::string index_name = prefix + ".txt";
+        if (!(index = fopen(index_name.c_str(), "w")))
+            throw std::runtime_error(std::format("Unable to open graphics index file {}: {}", index_name, strerror(errno)));
+    }
+    ~GraphicsDump() {
+        if (index)
+            fclose(index);
+    }
+    void attach(EfmDecoder &decoder) {
+        if (index)
+            decoder.subcode().setBlockObserver([this, &decoder](int64_t efm_frame) { onBlock(decoder, efm_frame, false); });
+    }
+    void onBlock(const EfmDecoder &decoder, int64_t efm_frame, bool final) {
+        const auto &sc = decoder.subcode();
+        const auto &screen = sc.graphicsScreen();
+        if (screen.version() == written_version)
+            return;
+        const int64_t since_change = efm_frame - sc.graphics().last_change_frame;
+        const int64_t since_written = written_frame < 0 ? INT64_MAX : efm_frame - written_frame;
+        if (!final && since_change < c_settle_frames && since_written < c_continuous_frames)
+            return;
+        const std::string name = std::format("{}-{:04d}-{:09.3f}.png", prefix, ++count, efm_frame / 7350.0);
+        const auto rgba = screen.renderRgba();
+        if (!stbi_write_png(name.c_str(), CdGraphics::c_width, CdGraphics::c_height, 4, rgba.data(), CdGraphics::c_width * 4))
+            throw std::runtime_error(std::format("Unable to write {}", name));
+        fprintf(index, "%9.3f %s (%lld packs drawn, changed at %.3f s)\n", efm_frame / 7350.0, name.c_str(),
+                (long long)screen.packsApplied(), sc.graphics().last_change_frame / 7350.0);
+        written_version = screen.version();
+        written_frame = efm_frame;
+    }
+    void finish(Logger &logger, const EfmDecoder &decoder) {
+        if (!index)
+            return;
+        onBlock(decoder, decoder.subcode().blocks() * 98, true);
+        logger.info(eAudio, std::format("Graphics: {} screen{} written as {}-NNNN-<seconds>.png", count, count == 1 ? "" : "s", prefix));
+    }
+};
+
 void processFile(Logger &logger, Operation input_type,
     double initial_seek_seconds, std::optional<double> duration_seconds,
     double input_sample_frequency,
@@ -76,6 +143,7 @@ void processFile(Logger &logger, Operation input_type,
     int efm_adaptive_filter_size, std::optional<std::string> efm_retiming_debug_filename,
     std::optional<std::string> efm_t_values_output_filename, std::optional<std::string> efm_circ_debug_filename,
     std::optional<std::string> efm_subcode_filename,
+    std::optional<std::string> efm_graphics_filename,
     std::optional<std::string> efm_symbol_debug_filename, TimingRecovery::RateSource efm_rate_source,
     DecodingStrategy efm_c1_strategy, int efm_c1_gate_rank, std::optional<std::string> concealment_debug_filename,
     float efm_test_noise,
@@ -106,6 +174,8 @@ void processFile(Logger &logger, Operation input_type,
                 efm_decoder.setSymbolDebugFilename(*efm_symbol_debug_filename);
             SubcodeDump subcode_dump(efm_subcode_filename);
             efm_decoder.subcode().setDumpFile(subcode_dump.file);
+            GraphicsDump graphics_dump(efm_graphics_filename);
+            graphics_dump.attach(efm_decoder);
             EfmPcmProcessor efm_pcm_processor(logger, concealment_impl, concealment_debug_filename);
 
             std::vector<float> reclocked_data;
@@ -133,6 +203,7 @@ void processFile(Logger &logger, Operation input_type,
             logger.info(eAudio, efm_decoder.reedSolomonStatistics());
             logger.info(eAudio, efm_pcm_processor.statistics());
             subcode_dump.finish(logger, efm_decoder);
+            graphics_dump.finish(logger, efm_decoder);
             break;
         }
 
@@ -144,6 +215,8 @@ void processFile(Logger &logger, Operation input_type,
                 efm_decoder.setSymbolDebugFilename(*efm_symbol_debug_filename);
             SubcodeDump subcode_dump(efm_subcode_filename);
             efm_decoder.subcode().setDumpFile(subcode_dump.file);
+            GraphicsDump graphics_dump(efm_graphics_filename);
+            graphics_dump.attach(efm_decoder);
             EfmPcmProcessor efm_pcm_processor(logger, concealment_impl, concealment_debug_filename);
 
             // Reading floats is "wrong" but this is a very unusual use case, so whatever makes the shortest code
@@ -170,6 +243,7 @@ void processFile(Logger &logger, Operation input_type,
             logger.info(eAudio, efm_decoder.reedSolomonStatistics());
             logger.info(eAudio, efm_pcm_processor.statistics());
             subcode_dump.finish(logger, efm_decoder);
+            graphics_dump.finish(logger, efm_decoder);
             break;
         }
 
@@ -286,6 +360,7 @@ int main(int argc, char *argv[]) {
     std::optional<std::string> efm_t_values_output_filename = std::nullopt;
     std::optional<std::string> efm_circ_debug_filename = std::nullopt;
     std::optional<std::string> efm_subcode_filename = std::nullopt;
+    std::optional<std::string> efm_graphics_filename = std::nullopt;
     std::optional<std::string> efm_symbol_debug_filename = std::nullopt;
     TimingRecovery::RateSource efm_rate_source = TimingRecovery::RateSource::eSync;
     DecodingStrategy efm_c1_strategy = RS_C1;
@@ -519,6 +594,13 @@ int main(int argc, char *argv[]) {
                    "goes to the log at info level", [&] () -> void {
         efm_subcode_filename = *(it++);
     });
+    options.option("--graphics-filename", "PREFIX",
+                   "Write the CD+G screen the subcode's graphics packs draw (a karaoke CD+G disc, a "
+                   "laserdisc's LD-G subtitles) as PREFIX-NNNN-<seconds>.png, 300 x 216 RGBA with the "
+                   "transparent colour at alpha 0, each time it has changed and stood still for half "
+                   "a second (or kept changing for five), with the list of files in PREFIX.txt", [&] () -> void {
+        efm_graphics_filename = *(it++);
+    });
     options.option("--circ-debug-filename", "FILE",
                    "Write the CIRC decoder's frame-by-frame dump (data and erasure flags around C1 "
                    "and C2) to FILE", [&] () -> void {
@@ -570,7 +652,7 @@ int main(int argc, char *argv[]) {
                               r->setDcBlocking(true);
                           return r; }(), block_size, out_fd, use_simd,
                     efm_log2_decimation, efm_adaptive_filter_size, efm_retiming_debug_filename,
-                    efm_t_values_output_filename, efm_circ_debug_filename, efm_subcode_filename, efm_symbol_debug_filename, efm_rate_source, efm_c1_strategy, efm_c1_gate_rank, concealment_debug_filename, efm_test_noise, concealment_impl, target_sample_frequency,
+                    efm_t_values_output_filename, efm_circ_debug_filename, efm_subcode_filename, efm_graphics_filename, efm_symbol_debug_filename, efm_rate_source, efm_c1_strategy, efm_c1_gate_rank, concealment_debug_filename, efm_test_noise, concealment_impl, target_sample_frequency,
                     analog_cx, analog_output_frequency);
 
                 it++;
@@ -586,7 +668,7 @@ int main(int argc, char *argv[]) {
             processFile(log, operation, initial_seek_seconds, duration_seconds, input_sample_frequency,
                 std::move(stdin_reader), block_size, out_fd, use_simd,
                 efm_log2_decimation, efm_adaptive_filter_size, efm_retiming_debug_filename,
-                efm_t_values_output_filename, efm_circ_debug_filename, efm_subcode_filename, efm_symbol_debug_filename, efm_rate_source, efm_c1_strategy, efm_c1_gate_rank, concealment_debug_filename, efm_test_noise, concealment_impl, target_sample_frequency,
+                efm_t_values_output_filename, efm_circ_debug_filename, efm_subcode_filename, efm_graphics_filename, efm_symbol_debug_filename, efm_rate_source, efm_c1_strategy, efm_c1_gate_rank, concealment_debug_filename, efm_test_noise, concealment_impl, target_sample_frequency,
                 analog_cx, analog_output_frequency);
         }
         if (out_fd != 1)

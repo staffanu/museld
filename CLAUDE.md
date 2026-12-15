@@ -55,7 +55,9 @@ player/            — Main C++ project (museld player + ac3rf-efm-decode librar
     efm/           — EFM demodulation, timing recovery, CIRC decoding, concealment, the subcode
                      (SubcodeDecoder: P, every Q mode with the lead-in TOC, catalogue and ISRC, the
                      laserdisc's ADR 4, R-W graphics and CD-TEXT packs; ac3rf-efm-decode
-                     --subcode-filename dumps it, EfmDecoder::subcode() holds it for the player)
+                     --subcode-filename dumps it, EfmDecoder::subcode() holds it for the player;
+                     CdGraphics: the CD+G screen the graphics packs draw, --graphics-filename
+                     writes it as PNGs when it has changed and settled)
     filter/        — FIR/IIR primitives, Parks-McClellan, FFT, SIMD (AVX/NEON)
     rs/            — Header-only Reed-Solomon codec over GF(2^8) with erasure support
     input/         — Input format readers for ac3rf-efm-decode (lds, ldf/FLAC)
@@ -644,8 +646,11 @@ The subcode as the discs at hand carry it (2026-12-14): a CD's Q is ADR 1 with t
 and ADR 2 (catalogue, all zeros on the Jurassic Park CD) and its R-W channels are all ones;
 laserdiscs with digital sound use ADR 4 with the chapter as the track and the side's time as
 the absolute time (Alien, The Empire Strikes Back), or an all-zero Q (The Big Day); no
-R-W graphics seen yet (an LD-G disc would show CD+G packs).  The player does not use any of it
-yet beyond the pre-emphasis flag.
+R-W graphics seen yet.  `CdGraphics` draws CD+G packs (karaoke CD+G discs; the LD-G subtitle
+track of late Pioneer Japan laserdiscs such as PILF-2830, which LDDB lists as "CC/LD-G") on
+the 300 x 216 screen, written from the format on synthetic packs only so far; the player does
+not use any of it yet beyond the pre-emphasis flag, the LD-G subtitle track (the screen drawn
+over the picture, not text) waits for the first capture.
 
 **MUSE path:**
 ```

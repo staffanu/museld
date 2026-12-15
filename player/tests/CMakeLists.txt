@@ -21,6 +21,7 @@ add_executable(museld-tests
     MuseDiscCodeTest.cpp
     MuseDiscTocTest.cpp
     SubcodeDecoderTest.cpp
+    CdGraphicsTest.cpp
     LdfInputReaderTest.cpp
     HttpByteSourceTest.cpp
     ParallelOggFlacReaderTest.cpp
