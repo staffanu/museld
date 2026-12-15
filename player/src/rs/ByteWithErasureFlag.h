@@ -15,12 +15,12 @@ public:
 
     explicit ByteWithErasureFlag(int v) : m_value(v), m_erased(false) {}
 
-    template<int irreducible_poly, int alpha> explicit ByteWithErasureFlag(GFValue<8, irreducible_poly, alpha> v) : m_value(v.getInt()), m_erased(false) {}
+    template<int bits, int irreducible_poly, int alpha> explicit ByteWithErasureFlag(GFValue<bits, irreducible_poly, alpha> v) : m_value(v.getInt()), m_erased(false) {}
 
-    template<int irreducible_poly, int alpha> explicit ByteWithErasureFlag(GFValue<8, irreducible_poly, alpha> v, bool e) : m_value(v.getInt()), m_erased(e) {}
+    template<int bits, int irreducible_poly, int alpha> explicit ByteWithErasureFlag(GFValue<bits, irreducible_poly, alpha> v, bool e) : m_value(v.getInt()), m_erased(e) {}
 
-    template<int irreducible_poly, int alpha> GFValue<8, irreducible_poly, alpha> gfValue() const {
-        return GFValue<8, irreducible_poly, alpha>(m_value);
+    template<int irreducible_poly, int alpha, int bits = 8> GFValue<bits, irreducible_poly, alpha> gfValue() const {
+        return GFValue<bits, irreducible_poly, alpha>(m_value);
     }
     [[nodiscard]] uint8_t byteValue() const { return m_value; }
     [[nodiscard]] bool isErased() const { return m_erased; }

@@ -21,9 +21,10 @@ enum DecodingStrategy {
                 // changes ranks among the least reliable symbols of the word (see decode with reliabilities)
 };
 
-template<int irreducible_poly, int alpha_decimal> class ReedSolomon {
+// The field is GF(2^bits): 8 for the CIRC codes, 6 for the subcode's graphics packs
+template<int irreducible_poly, int alpha_decimal, int bits = 8> class ReedSolomon {
 public:
-    typedef GFValue<8, irreducible_poly, alpha_decimal> GF;
+    typedef GFValue<bits, irreducible_poly, alpha_decimal> GF;
 
     // Notice this is only tested for k = n - 4.
     ReedSolomon(int n, int k, int fcr, DecodingStrategy decoding_strategy, bool create_diagnotics)
@@ -125,7 +126,7 @@ private:
         for (int i = 0; i < m_n - m_k; i++) {
             GF s = GF(0);
             for (int j = 0; j < m_n; j++)
-                s = s + H[i][j] * data[j].gfValue<irreducible_poly, alpha_decimal>();
+                s = s + H[i][j] * data[j].gfValue<irreducible_poly, alpha_decimal, bits>();
             syndromes.push_back(s);
         }
         return syndromes;
@@ -159,7 +160,7 @@ private:
                     addDiagnosticCounter("single error inconsistent syndromes");
                     return false;
                 } else {
-                    data[errorPos0] = ByteWithErasureFlag(data[errorPos0].gfValue<irreducible_poly, alpha_decimal>() + y0);
+                    data[errorPos0] = ByteWithErasureFlag(data[errorPos0].gfValue<irreducible_poly, alpha_decimal, bits>() + y0);
                     addDiagnosticCounter("single correction count");
                     return true;
                 }
@@ -203,8 +204,8 @@ private:
 
                     ByteWithErasureFlag data0 = data[errorPos0];
                     ByteWithErasureFlag data1 = data[errorPos1];
-                    data[errorPos0] = ByteWithErasureFlag(data0.gfValue<irreducible_poly, alpha_decimal>() + y0);
-                    data[errorPos1] = ByteWithErasureFlag(data1.gfValue<irreducible_poly, alpha_decimal>() + y1);
+                    data[errorPos0] = ByteWithErasureFlag(data0.gfValue<irreducible_poly, alpha_decimal, bits>() + y0);
+                    data[errorPos1] = ByteWithErasureFlag(data1.gfValue<irreducible_poly, alpha_decimal, bits>() + y1);
 
                     addDiagnosticCounter("dual correction count");
                     return true;
@@ -230,7 +231,7 @@ private:
             for (int i = 0; i < erasure_positions.size(); i++) {
                 int errorPos = erasure_positions[i];
                 auto error = y[i];
-                data[errorPos] = ByteWithErasureFlag(data[errorPos].gfValue<irreducible_poly, alpha_decimal>() + error * m_alpha.pow(errorPos * m_fcr).inverse());
+                data[errorPos] = ByteWithErasureFlag(data[errorPos].gfValue<irreducible_poly, alpha_decimal, bits>() + error * m_alpha.pow(errorPos * m_fcr).inverse());
             }
 
             auto new_syndromes = computeSyndromes(data);
@@ -239,7 +240,7 @@ private:
                 for (int i = 0; i < erasure_positions.size(); i++) {
                     int errorPos = erasure_positions[i];
                     auto error = y[i];
-                    data[errorPos] = ByteWithErasureFlag(data[errorPos].gfValue<irreducible_poly, alpha_decimal>() + error * m_alpha.pow(errorPos * m_fcr).inverse(), true);
+                    data[errorPos] = ByteWithErasureFlag(data[errorPos].gfValue<irreducible_poly, alpha_decimal, bits>() + error * m_alpha.pow(errorPos * m_fcr).inverse(), true);
                 }
                 addDiagnosticCounter(std::format("erasure decoding failed for {} erasures", erasure_positions.size()));
                 return false;
@@ -279,7 +280,7 @@ private:
             } else {
                 auto x2prime = s1bis * s0bis.inverse();
                 int errorPos2prime = x2prime.log(); // this is errorPos2 - errorPos1
-                int errorPos2 = (errorPos2prime + erasure_positions[1]) % 255;
+                int errorPos2 = (errorPos2prime + erasure_positions[1]) % ((1 << bits) - 1);
                 if (errorPos2 < 0 || errorPos2 >= m_n)  {
                     addDiagnosticCounter("single correction with two erasures failed errorPos2 out of range");
                     return false;
@@ -301,7 +302,7 @@ private:
                                   GF::alpha_pow(errorPos2 * m_fcr).inverse();
 
                         data[errorPos2] = ByteWithErasureFlag(
-                                data[errorPos2].gfValue<irreducible_poly, alpha_decimal>() + y2);
+                                data[errorPos2].gfValue<irreducible_poly, alpha_decimal, bits>() + y2);
 
                         auto fixedSyndromes = std::vector<GF>{
                                 syndromes[0] + y2BeforeFcrAdjust,
@@ -315,7 +316,7 @@ private:
                         } else {
                             // undo incorrect "correction"
                             data[errorPos2] = ByteWithErasureFlag(
-                                    data[errorPos2].gfValue<irreducible_poly, alpha_decimal>() + y2);
+                                    data[errorPos2].gfValue<irreducible_poly, alpha_decimal, bits>() + y2);
                             addDiagnosticCounter("single correction with two erasures failed");
                         }
                         return c;
@@ -379,8 +380,8 @@ private:
     }
 };
 
-template<int irreducible_poly, int alpha>
-void ReedSolomon<irreducible_poly, alpha>::decode(std::vector<ByteWithErasureFlag> &data) {
+template<int irreducible_poly, int alpha, int bits>
+void ReedSolomon<irreducible_poly, alpha, bits>::decode(std::vector<ByteWithErasureFlag> &data) {
     assert(data.size() == m_n);
 
     // we want the right end of the codeword to have location 0 -- this makes the index for coefficients the same as their corresponding monomial power
@@ -392,8 +393,8 @@ void ReedSolomon<irreducible_poly, alpha>::decode(std::vector<ByteWithErasureFla
     std::reverse(data.begin(), data.end());
 }
 
-template<int irreducible_poly, int alpha>
-void ReedSolomon<irreducible_poly, alpha>::decode(std::vector<ByteWithErasureFlag> &data, const std::vector<float> &reliability) {
+template<int irreducible_poly, int alpha, int bits>
+void ReedSolomon<irreducible_poly, alpha, bits>::decode(std::vector<ByteWithErasureFlag> &data, const std::vector<float> &reliability) {
     assert(reliability.size() == m_n);
     std::vector<float> reversed(reliability.rbegin(), reliability.rend());
     m_reliability = &reversed;
@@ -401,15 +402,15 @@ void ReedSolomon<irreducible_poly, alpha>::decode(std::vector<ByteWithErasureFla
     m_reliability = nullptr;
 }
 
-template<int irreducible_poly, int alpha>
-void ReedSolomon<irreducible_poly, alpha>::doDecode(std::vector<ByteWithErasureFlag> &data) {
+template<int irreducible_poly, int alpha, int bits>
+void ReedSolomon<irreducible_poly, alpha, bits>::doDecode(std::vector<ByteWithErasureFlag> &data) {
     assert(data.size() == m_n);
     int number_of_erasures = std::count_if(data.cbegin(), data.cend(), [](ByteWithErasureFlag b) -> bool { return b.isErased(); });
     auto syndromes = computeSyndromes(data);
 
     auto data_copy = data; // save to print original if we think we decoded correctly but didn't
 
-    if (std::all_of(syndromes.cbegin(), syndromes.cend(), [](GFValue<8, irreducible_poly, alpha> s) -> bool { return s.isZero(); })) {
+    if (std::all_of(syndromes.cbegin(), syndromes.cend(), [](GF s) -> bool { return s.isZero(); })) {
         if (number_of_erasures == 0) {
             m_statistics["input ok"]++;
         } else {
@@ -547,7 +548,7 @@ void ReedSolomon<irreducible_poly, alpha>::doDecode(std::vector<ByteWithErasureF
 
                 if (corrected) {
                     auto s = computeSyndromes(data);
-                    int number_of_non_zero = std::count_if(s.cbegin(), s.cend(), [](GFValue<8, irreducible_poly, alpha> s) -> bool { return s.nonZero(); });
+                    int number_of_non_zero = std::count_if(s.cbegin(), s.cend(), [](GF s) -> bool { return s.nonZero(); });
                     if (number_of_non_zero != 0) {
                         printf("Still %d non-zero syndromes after correction\n", number_of_non_zero);
                         for (int i = 0; i < data_copy.size(); i++) {

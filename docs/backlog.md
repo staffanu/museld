@@ -136,8 +136,13 @@ Last revised 2026-11-23.
   it) is the convention chosen, to be checked on a scrolling karaoke disc.  Insurrection side 1
   captured the same day: the packs made no sense until the R-W channel's interleave (the Cirrus
   patent US5502696 describes it: three symbol swaps, symbol i delayed i mod 8 packs) was undone,
-  which CD drives do in firmware; with it the subtitles render, Japanese and English, 21 of
-  58,000 packs refused in 200 s, so the parity can wait.  Still open: the player's track.
+  which CD drives do in firmware; with it the subtitles render, Japanese and English.  The
+  misread tiles that still drew wrong (a missing letter, a stray character at the screen's edge)
+  led to the parity the same evening: the (24,20) code's field, roots and symbol order were
+  found by trying the candidates on the clean packs (x^6+x+1, alpha^0..3, symbol 0 highest),
+  `ReedSolomon` got the field width as a template argument, and the subcode decoder now
+  corrects a symbol or three erasures per pack and refuses the rest (483 corrected, 4 refused in
+  the first 58,000 packs).  Still open: the player's track.
 - 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines
   of the same lead-in frames that announce the side (not in frames with PF set on line 564,
   which turned out to be transit frames with nothing in them): 128 words in line 564's format

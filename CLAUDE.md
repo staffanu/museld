@@ -653,9 +653,13 @@ decoder undid it, 2026-12-15).  `CdGraphics` draws the CD+G packs (karaoke CD+G 
 LD-G subtitle track of late Pioneer Japan laserdiscs such as PILF-2787 Star Trek: Insurrection,
 which LDDB lists as "CC/LD-G") on the 300 x 216 screen: on Insurrection the subtitles come in
 Japanese and English, each cue a memory preset, colour tables, the transparent colour, a
-border preset and some 450 tile packs, 21 of 58,000 packs refused in the first 200 s.  The
-player does not use any of it yet beyond the pre-emphasis flag; the LD-G subtitle track is to
-be the screen drawn over the picture, not text.
+border preset and some 450 tile packs per cue.  The packs' P parity is a (24,20) Reed-Solomon
+code over GF(64) with x^6+x+1, roots alpha^0..3, symbol 0 the highest coefficient (found by
+trying the candidates against the clean packs; `ReedSolomon` takes the field's width as a
+third template argument for it): with it 483 packs of the first 58,000 were corrected and 4
+refused, where without it 21 were refused and the misread tiles drew wrong (a missing letter,
+a stray character at the edge).  The player does not use any of it yet beyond the pre-emphasis
+flag; the LD-G subtitle track is to be the screen drawn over the picture, not text.
 
 **MUSE path:**
 ```

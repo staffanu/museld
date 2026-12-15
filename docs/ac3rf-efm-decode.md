@@ -146,8 +146,11 @@ is whole seven packs after it began. Then one line prints per pack of 24 six-bit
 holds graphics (CD+G and CD+EG, which karaoke discs and the LD-G subtitle track of late laserdiscs
 use: the instruction and all 24 symbols), CD-TEXT (the pack's type, track, sequence number and its
 twelve text bytes, after its CRC) or another non-zero mode; packs of zeros, of ones (which some
-pressings leave the unused channels at) and packs with a symbol the EFM decoder could not read are
-only counted. The graphics packs' own Reed-Solomon parity is not checked.
+pressings leave the unused channels at) are only counted. Every pack but CD-TEXT's carries the
+P parity, a (24,20) Reed-Solomon code over GF(64), which corrects one misread symbol or up to
+three the EFM decoder could not read and refuses the rest, so a misread tile is dropped rather
+than drawn wrong; the summary counts the packs corrected and those beyond repair. A CD-TEXT pack
+has its own CRC instead and is skipped when a symbol of it could not be read.
 
 The graphics packs are also drawn. CD+G (the TV graphics of karaoke discs, and of the LD-G
 subtitle track on late laserdiscs with digital sound) is a 300 by 216 pixel screen of 4-bit
@@ -160,7 +163,7 @@ changed and then stood still for half a second, or has been changing for five se
 subtitle gives one file and a karaoke picture a few; `<prefix>.txt` lists the files with the
 time of each and when the screen last changed. The summary counts the packs drawn and the
 packs refused (an unknown instruction or a tile position off the screen, which is what a
-misread pack usually becomes).
+misread pack would become without the parity).
 
 ### A movie of the screens
 

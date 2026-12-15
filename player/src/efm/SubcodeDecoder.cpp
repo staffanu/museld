@@ -152,7 +152,7 @@ bool SubcodeDecoder::Toc::complete() const {
     return true;
 }
 
-SubcodeDecoder::SubcodeDecoder() = default;
+SubcodeDecoder::SubcodeDecoder() : m_rw_parity(24, 20, 0, RS_C2, false) {}
 
 void SubcodeDecoder::dump(const std::string &line) {
     if (m_dump)
@@ -296,24 +296,46 @@ void SubcodeDecoder::handleRw(const std::array<uint8_t, 96> &symbols, int64_t ef
     }
 }
 
-void SubcodeDecoder::handlePack(const uint8_t p[24], const bool erased[24], int64_t efm_frame) {
+void SubcodeDecoder::handlePack(const uint8_t received[24], const bool erased[24], int64_t efm_frame) {
+    uint8_t p[24];
     {
         // Some discs leave the unused channels at one rather than zero; a
-        // pack of ones with a few symbols misread (the symbols have no
-        // parity of their own here) is still one of those
+        // pack of ones with a few symbols misread is still one of those
         bool any_erased = false;
         int ones = 0;
         for (int i = 0; i < 24; i++) {
             any_erased |= erased[i];
-            ones += (p[i] & 0x3f) == 0x3f;
+            ones += (received[i] & 0x3f) == 0x3f;
         }
-        if (any_erased) {
-            m_rw_erased++;
-            return;
-        }
-        if ((p[0] & 0x3f) == 0x3f && ones >= 20) {
+        if ((received[0] & 0x3f) == 0x3f && ones >= 20) {
             m_rw_ones++;
             return;
+        }
+        // A CD-TEXT pack is 18 bytes in the 24 symbols with its own CRC, no
+        // room for the parity; every other pack carries the P parity, which
+        // corrects an error or up to three erasures (the symbols the EFM
+        // decoder could not read) and refuses the rest
+        if ((received[0] & 0x3f) >> 3 == 4) {
+            if (any_erased) {
+                m_rw_erased++;
+                return;
+            }
+            std::copy_n(received, 24, p);
+        } else {
+            std::vector<ByteWithErasureFlag> word(24);
+            for (int i = 0; i < 24; i++)
+                word[i] = ByteWithErasureFlag(received[i] & 0x3f, erased[i]);
+            m_rw_parity.decode(word);
+            bool changed = false;
+            for (int i = 0; i < 24; i++) {
+                if (word[i].isErased()) {
+                    m_rw_uncorrectable++;
+                    return;
+                }
+                changed |= word[i].byteValue() != (received[i] & 0x3f);
+                p[i] = word[i].byteValue();
+            }
+            m_rw_corrected += changed;
         }
         const int first = p[0] & 0x3f;
         const int mode = first >> 3, item = first & 7;
@@ -475,8 +497,12 @@ std::vector<std::string> SubcodeDecoder::summary() const {
     if (m_rw_ones)
         rw += std::format("{}all ones {}", rw.empty() ? "" : ", ", m_rw_ones);
     if (m_rw_erased)
-        rw += std::format("{}with erased symbols {}", rw.empty() ? "" : ", ", m_rw_erased);
+        rw += std::format("{}cd-text with erased symbols {}", rw.empty() ? "" : ", ", m_rw_erased);
+    if (m_rw_uncorrectable)
+        rw += std::format("{}beyond the parity's repair {}", rw.empty() ? "" : ", ", m_rw_uncorrectable);
     out.push_back(std::format("R-W packs: {}", rw.empty() ? "none" : rw));
+    if (m_rw_corrected)
+        out.push_back(std::format("  parity: {} packs corrected", m_rw_corrected));
     if (m_graphics.packs) {
         std::string instr;
         for (const auto &[i, n] : m_graphics.by_instruction)

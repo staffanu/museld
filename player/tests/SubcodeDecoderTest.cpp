@@ -63,13 +63,66 @@ void putTextPack(std::array<uint8_t, 96> &block, int slot, uint8_t type, int tra
             block[24 * slot + bit / 6] |= (uint8_t)(0x20 >> (bit % 6));
 }
 
+// GF(64) with x^6+x+1, for the packs' P parity
+int gfMul(int a, int b) {
+    int r = 0;
+    while (b) {
+        if (b & 1)
+            r ^= a;
+        a <<= 1;
+        if (a & 0x40)
+            a ^= 0x43;
+        b >>= 1;
+    }
+    return r;
+}
+
+// Appends the (24,20) code's parity (roots alpha^0..alpha^3, symbol 0 the
+// highest coefficient) to a pack's symbols 20-23, unless it is all ones or
+// CD-TEXT, which carry none
+void addParity(uint8_t *p) {
+    if ((p[0] & 0x3f) == 0x3f || (p[0] & 0x3f) >> 3 == 4)
+        return;
+    // g(x) = (x + 1)(x + a)(x + a^2)(x + a^3), a = 2
+    int g[5] = {1, 0, 0, 0, 0};
+    int root = 1;
+    for (int i = 0; i < 4; i++) {
+        for (int j = i + 1; j > 0; j--)
+            g[j] = g[j - 1] ^ gfMul(g[j], root);
+        g[0] = gfMul(g[0], root);
+        root = gfMul(root, 2);
+    }
+    // divide the message times x^4 by g
+    int r[24] = {};
+    for (int i = 0; i < 20; i++)
+        r[i] = p[i] & 0x3f;
+    for (int i = 0; i < 20; i++) {
+        const int c = r[i];
+        if (!c)
+            continue;
+        for (int j = 0; j <= 4; j++)
+            r[i + j] ^= gfMul(g[4 - j], c);
+    }
+    for (int i = 20; i < 24; i++)
+        p[i] = (uint8_t)((p[i] & 0xc0) | r[i]);
+}
+
 // Feeds blocks whose R-W channels hold packs in their logical form through
 // the channel's interleave (the three symbol swaps, symbol i sent i mod 8
 // packs late), as the disc carries them: the seven trailing packs are
 // flushed with blocks that repeat the last block's P and Q bits
 void addInterleaved(SubcodeDecoder &sc, std::vector<std::array<uint8_t, 96>> blocks, int64_t first_frame,
-                    std::vector<std::array<bool, 96>> erased = {}) {
+                    std::vector<std::array<bool, 96>> erased = {}, bool add_parity = true) {
     erased.resize(blocks.size());
+    for (auto &block : blocks)
+        for (int pack = 0; add_parity && pack < 4; pack++) {
+            uint8_t rw[24];
+            for (int i = 0; i < 24; i++)
+                rw[i] = block[24 * pack + i] & 0x3f;
+            addParity(rw);
+            for (int i = 0; i < 24; i++)
+                block[24 * pack + i] = (uint8_t)((block[24 * pack + i] & 0xc0) | rw[i]);
+        }
     const size_t packs = 4 * blocks.size();
     std::vector<std::array<uint8_t, 24>> out((packs + 7 + 3) / 4 * 4);
     std::vector<std::array<bool, 24>> out_erased(out.size());
@@ -200,10 +253,10 @@ TEST_CASE("An all-zero Q frame is empty, not a lead-in entry, and all-ones or er
     REQUIRE(sc.lastQ()->isEmpty());
     REQUIRE(sc.qEmptyFrames() == 3); // the two flushing blocks repeat the Q frame
     REQUIRE(sc.toc().tracks.empty());
-    REQUIRE(sc.rwPacksByMode().at(0) == 3); // one of them the flush's
+    REQUIRE(sc.rwPacksByMode().at(0) == 4); // one of them the flush's
     const auto summary = sc.summary();
     REQUIRE(summary[0] == "Subcode: 3 blocks, 3 Q frames read, 0 failed the CRC, 3 empty");
-    REQUIRE(summary.back() == "R-W packs: zero 3, all ones 1, with erased symbols 1");
+    REQUIRE(summary.back() == "R-W packs: zero 4, all ones 1"); // the parity restores the erased symbol
 }
 
 TEST_CASE("CD-TEXT packs in the R-W channels assemble into the titles of the album and its tracks", "[SubcodeDecoder]") {
@@ -244,4 +297,57 @@ TEST_CASE("Graphics packs are counted by instruction", "[SubcodeDecoder]") {
     REQUIRE(summary.back() == "  graphics screen: 2 packs drawn, 0 refused, last change at 0.040 s");
     REQUIRE(sc.graphicsScreen().packsApplied() == 2);
     REQUIRE(sc.graphics().last_change_frame == 294); // the tile pack is whole eight packs on
+}
+
+TEST_CASE("The P parity corrects a misread symbol or three erased ones and refuses worse", "[SubcodeDecoder]") {
+    auto tilePack = [](std::array<uint8_t, 96> &block, int slot) {
+        block[24 * slot] |= 0x09;
+        block[24 * slot + 1] |= 6;
+        block[24 * slot + 4] |= 0;  // colour 0
+        block[24 * slot + 5] |= 15; // colour 15
+        block[24 * slot + 6] |= 3;  // row
+        block[24 * slot + 7] |= 7;  // column
+        for (int r = 0; r < 12; r++)
+            block[24 * slot + 8 + r] |= 0x3f;
+    };
+    // The parity goes on before the damage, so the helper must not add it again
+    auto withParity = [](std::array<uint8_t, 96> &block) {
+        for (int pack = 0; pack < 4; pack++) {
+            uint8_t rw[24];
+            for (int i = 0; i < 24; i++)
+                rw[i] = block[24 * pack + i] & 0x3f;
+            addParity(rw);
+            for (int i = 0; i < 24; i++)
+                block[24 * pack + i] = (uint8_t)((block[24 * pack + i] & 0xc0) | rw[i]);
+        }
+    };
+    SECTION("one wrong symbol is put right") {
+        SubcodeDecoder sc;
+        auto block = blockWithQ(positionFrame(0, 1, bcd(1), 1, 0, 0, 10, 0, 2, 10));
+        tilePack(block, 0);
+        withParity(block);
+        block[7] ^= 0x15; // the column symbol, wrong
+        addInterleaved(sc, {block}, 98, {}, false);
+        REQUIRE(sc.graphicsScreen().packsApplied() == 1);
+        REQUIRE(sc.graphicsScreen().storedIndexAt(7 * 6, 3 * 12) == 15); // drawn at the right column
+        const auto summary = sc.summary();
+        REQUIRE(std::find(summary.begin(), summary.end(), "  parity: 1 packs corrected") != summary.end());
+    }
+    SECTION("three erased symbols are restored, four are too many") {
+        SubcodeDecoder sc;
+        auto block = blockWithQ(positionFrame(0, 1, bcd(1), 1, 0, 0, 10, 0, 2, 10));
+        tilePack(block, 0);
+        tilePack(block, 1);
+        withParity(block);
+        std::array<bool, 96> erased{};
+        erased[6] = erased[7] = erased[9] = true;                // pack 0: three symbols
+        erased[24 + 6] = erased[24 + 7] = erased[24 + 9] = erased[24 + 11] = true; // pack 1: four
+        for (int i : {6, 7, 9, 24 + 6, 24 + 7, 24 + 9, 24 + 11})
+            block[i] = (uint8_t)(block[i] & 0xc0); // what the decoder gives for an unread symbol
+        addInterleaved(sc, {block}, 98, {erased}, false);
+        REQUIRE(sc.graphicsScreen().packsApplied() == 1);
+        REQUIRE(sc.graphicsScreen().storedIndexAt(7 * 6, 3 * 12) == 15);
+        const auto summary = sc.summary();
+        REQUIRE(std::find(summary.begin(), summary.end(), "R-W packs: zero 3, graphics 1, beyond the parity's repair 1") != summary.end());
+    }
 }

@@ -28,10 +28,10 @@
 //   28  transparent     name the colour index the video shows through
 //   30  load colours 0-7, 31 load colours 8-15: 4-bit RGB each
 //
-// The packs' own Reed-Solomon parity over GF(64) (symbols 2-3 and 20-23,
-// interleaved across packs) is not checked; a pack whose instruction or
-// position is out of range is refused.  Every change of the picture counts
-// up `version()`, so a caller knows when to look again.
+// The packs come with their parity already applied (the subcode decoder's
+// Reed-Solomon over GF(64)); a pack whose instruction or position is still
+// out of range is refused.  Every change of the picture counts up
+// `version()`, so a caller knows when to look again.
 class CdGraphics {
 public:
     static constexpr int c_width = 300, c_height = 216;

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "CdGraphics.h"
+#include "rs/ReedSolomon.h"
 
 // The subcode of a CD or a laserdisc's digital sound track (IEC 60908 clause
 // 17 and its annexes; IEC 60857 amendment 2 for the laserdisc's use of it):
@@ -49,10 +50,11 @@
 // the R-W packs by kind (after undoing the channel's interleave: the pack's
 // symbols 1 and 18, 2 and 5, 3 and 23 are swapped and symbol i is sent i mod
 // 8 packs late, which a CD drive undoes in its firmware and a laserdisc's
-// digital track shows as it is), draws the CD+G packs on a `CdGraphics` screen, and
+// digital track shows as it is; and after the pack's P parity, a (24,20)
+// Reed-Solomon code over GF(64), has corrected it or found it beyond repair),
+// draws the CD+G packs on a `CdGraphics` screen, and
 // writes one line per Q frame (and per non-empty R-W pack) to a dump file when
-// given one.  The graphics packs' own parity (Reed-Solomon over GF(64),
-// interleaved across packs) is not checked here.
+// given one.
 class SubcodeDecoder {
 public:
     struct Time {
@@ -171,7 +173,13 @@ private:
     int64_t m_q_crc_failures = 0;
     int64_t m_q_frames = 0;
     int64_t m_q_empty = 0;
-    int64_t m_rw_ones = 0, m_rw_erased = 0; // packs of all ones (unused, as some discs leave them), packs with an erased symbol
+    int64_t m_rw_ones = 0, m_rw_erased = 0; // packs of all ones (unused, as some discs leave them), CD-TEXT packs with an erased symbol
+    // The packs' P parity: a (24,20) Reed-Solomon code over GF(64), x^6+x+1,
+    // roots alpha^0..alpha^3, symbol 0 the highest coefficient (found on the
+    // first LD-G disc: every clean pack satisfies it); the Q parity over
+    // symbols 0-3 is inside it and not used
+    ReedSolomon<0x43, 2, 6> m_rw_parity;
+    int64_t m_rw_corrected = 0, m_rw_uncorrectable = 0;
     // The R-W packs as received, for the deinterleave: symbol i of a pack is
     // sent i mod 8 packs after its first symbol, so a pack is whole once the
     // seven packs after it have come (IEC 60908's R-W interleave)
