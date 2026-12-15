@@ -133,7 +133,11 @@ Last revised 2026-11-23.
   the first look at their packs decides the player's LD-G subtitle track (the screen drawn over
   the picture as the subtitle overlay is, not text) and whether the GF(64) parity is needed on a
   laserdisc's noisier track.  The sign of the display offset (the picture moved up and left by
-  it) is the convention chosen, to be checked on a scrolling karaoke disc.
+  it) is the convention chosen, to be checked on a scrolling karaoke disc.  Insurrection side 1
+  captured the same day: the packs made no sense until the R-W channel's interleave (the Cirrus
+  patent US5502696 describes it: three symbol swaps, symbol i delayed i mod 8 packs) was undone,
+  which CD drives do in firmware; with it the subtitles render, Japanese and English, 21 of
+  58,000 packs refused in 200 s, so the parity can wait.  Still open: the player's track.
 - 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines
   of the same lead-in frames that announce the side (not in frames with PF set on line 564,
   which turned out to be transit frames with nothing in them): 128 words in line 564's format

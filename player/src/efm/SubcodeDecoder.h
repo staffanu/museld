@@ -46,7 +46,10 @@
 // The decoder takes the blocks as the EFM decoder frames them, keeps every
 // Q frame whose CRC passes, builds the table of contents and the program
 // area's track list, the catalogue number, the ISRCs and the CD-TEXT, counts
-// the R-W packs by kind, draws the CD+G packs on a `CdGraphics` screen, and
+// the R-W packs by kind (after undoing the channel's interleave: the pack's
+// symbols 1 and 18, 2 and 5, 3 and 23 are swapped and symbol i is sent i mod
+// 8 packs late, which a CD drive undoes in its firmware and a laserdisc's
+// digital track shows as it is), draws the CD+G packs on a `CdGraphics` screen, and
 // writes one line per Q frame (and per non-empty R-W pack) to a dump file when
 // given one.  The graphics packs' own parity (Reed-Solomon over GF(64),
 // interleaved across packs) is not checked here.
@@ -158,6 +161,7 @@ public:
 private:
     void handleQ(const std::array<uint8_t, 96> &symbols, bool pause, int64_t efm_frame);
     void handleRw(const std::array<uint8_t, 96> &symbols, int64_t efm_frame, const std::array<bool, 96> &erased);
+    void handlePack(const uint8_t p[24], const bool erased[24], int64_t efm_frame);
     void handleTextPack(const uint8_t pack[18]);
     void dump(const std::string &line);
 
@@ -168,6 +172,15 @@ private:
     int64_t m_q_frames = 0;
     int64_t m_q_empty = 0;
     int64_t m_rw_ones = 0, m_rw_erased = 0; // packs of all ones (unused, as some discs leave them), packs with an erased symbol
+    // The R-W packs as received, for the deinterleave: symbol i of a pack is
+    // sent i mod 8 packs after its first symbol, so a pack is whole once the
+    // seven packs after it have come (IEC 60908's R-W interleave)
+    struct RawPack {
+        std::array<uint8_t, 24> symbols;
+        std::array<bool, 24> erased;
+    };
+    std::vector<RawPack> m_rw_received;
+    int64_t m_rw_last_frame = -1; // the EFM frame count of the last block, to notice a gap
     std::map<int, int64_t> m_adr_counts;
     std::map<int, int64_t> m_control_counts;
     std::optional<QFrame> m_last_q;

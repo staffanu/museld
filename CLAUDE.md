@@ -645,12 +645,17 @@ fractional resampler → EfmDecoder → CIRC C1/C2 → concealment → pop detec
 The subcode as the discs at hand carry it (2026-12-14): a CD's Q is ADR 1 with the lead-in TOC
 and ADR 2 (catalogue, all zeros on the Jurassic Park CD) and its R-W channels are all ones;
 laserdiscs with digital sound use ADR 4 with the chapter as the track and the side's time as
-the absolute time (Alien, The Empire Strikes Back), or an all-zero Q (The Big Day); no
-R-W graphics seen yet.  `CdGraphics` draws CD+G packs (karaoke CD+G discs; the LD-G subtitle
-track of late Pioneer Japan laserdiscs such as PILF-2830, which LDDB lists as "CC/LD-G") on
-the 300 x 216 screen, written from the format on synthetic packs only so far; the player does
-not use any of it yet beyond the pre-emphasis flag, the LD-G subtitle track (the screen drawn
-over the picture, not text) waits for the first capture.
+the absolute time (Alien, The Empire Strikes Back), or an all-zero Q (The Big Day).  The R-W
+channels are interleaved on the disc (IEC 60908: symbols 1/18, 2/5, 3/23 of a pack swapped,
+symbol i sent i mod 8 packs late; a CD drive undoes it in firmware, so CD+G software never
+sees it, and the first laserdisc showed the instruction symbol at position 18 until the
+decoder undid it, 2026-12-15).  `CdGraphics` draws the CD+G packs (karaoke CD+G discs; the
+LD-G subtitle track of late Pioneer Japan laserdiscs such as PILF-2787 Star Trek: Insurrection,
+which LDDB lists as "CC/LD-G") on the 300 x 216 screen: on Insurrection the subtitles come in
+Japanese and English, each cue a memory preset, colour tables, the transparent colour, a
+border preset and some 450 tile packs, 21 of 58,000 packs refused in the first 200 s.  The
+player does not use any of it yet beyond the pre-emphasis flag; the LD-G subtitle track is to
+be the screen drawn over the picture, not text.
 
 **MUSE path:**
 ```

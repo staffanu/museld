@@ -63,6 +63,43 @@ void putTextPack(std::array<uint8_t, 96> &block, int slot, uint8_t type, int tra
             block[24 * slot + bit / 6] |= (uint8_t)(0x20 >> (bit % 6));
 }
 
+// Feeds blocks whose R-W channels hold packs in their logical form through
+// the channel's interleave (the three symbol swaps, symbol i sent i mod 8
+// packs late), as the disc carries them: the seven trailing packs are
+// flushed with blocks that repeat the last block's P and Q bits
+void addInterleaved(SubcodeDecoder &sc, std::vector<std::array<uint8_t, 96>> blocks, int64_t first_frame,
+                    std::vector<std::array<bool, 96>> erased = {}) {
+    erased.resize(blocks.size());
+    const size_t packs = 4 * blocks.size();
+    std::vector<std::array<uint8_t, 24>> out((packs + 7 + 3) / 4 * 4);
+    std::vector<std::array<bool, 24>> out_erased(out.size());
+    for (size_t x = 0; x < packs; x++) {
+        std::array<uint8_t, 24> p{};
+        std::array<bool, 24> e{};
+        for (int i = 0; i < 24; i++) {
+            p[i] = blocks[x / 4][24 * (x % 4) + i] & 0x3f;
+            e[i] = erased[x / 4][24 * (x % 4) + i];
+        }
+        for (const auto [a, b] : {std::pair{1, 18}, std::pair{2, 5}, std::pair{3, 23}}) {
+            std::swap(p[a], p[b]);
+            std::swap(e[a], e[b]);
+        }
+        for (int i = 0; i < 24; i++) {
+            out[x + i % 8][i] = p[i];
+            out_erased[x + i % 8][i] = e[i];
+        }
+    }
+    for (size_t b = 0; b < out.size() / 4; b++) {
+        std::array<uint8_t, 96> block = blocks[std::min(b, blocks.size() - 1)];
+        std::array<bool, 96> block_erased{};
+        for (int i = 0; i < 96; i++) {
+            block[i] = (uint8_t)((block[i] & 0xc0) | out[4 * b + i / 24][i % 24]);
+            block_erased[i] = out_erased[4 * b + i / 24][i % 24];
+        }
+        sc.addBlock(block, first_frame + 98 * (int64_t)b, block_erased);
+    }
+}
+
 } // namespace
 
 TEST_CASE("A program area Q frame gives the track, index, times and control bits", "[SubcodeDecoder]") {
@@ -159,14 +196,14 @@ TEST_CASE("An all-zero Q frame is empty, not a lead-in entry, and all-ones or er
         block[i] |= 0x3f;
     std::array<bool, 96> erased{};
     erased[50] = true;
-    sc.addBlock(block, 98, erased);
+    addInterleaved(sc, {block}, 98, {erased});
     REQUIRE(sc.lastQ()->isEmpty());
-    REQUIRE(sc.qEmptyFrames() == 1);
+    REQUIRE(sc.qEmptyFrames() == 3); // the two flushing blocks repeat the Q frame
     REQUIRE(sc.toc().tracks.empty());
-    REQUIRE(sc.rwPacksByMode().at(0) == 2);
+    REQUIRE(sc.rwPacksByMode().at(0) == 3); // one of them the flush's
     const auto summary = sc.summary();
-    REQUIRE(summary[0] == "Subcode: 1 blocks, 1 Q frames read, 0 failed the CRC, 1 empty");
-    REQUIRE(summary.back() == "R-W packs: zero 2, all ones 1, with erased symbols 1");
+    REQUIRE(summary[0] == "Subcode: 3 blocks, 3 Q frames read, 0 failed the CRC, 3 empty");
+    REQUIRE(summary.back() == "R-W packs: zero 3, all ones 1, with erased symbols 1");
 }
 
 TEST_CASE("CD-TEXT packs in the R-W channels assemble into the titles of the album and its tracks", "[SubcodeDecoder]") {
@@ -175,9 +212,9 @@ TEST_CASE("CD-TEXT packs in the R-W channels assemble into the titles of the alb
     putTextPack(block, 0, 0x80, 0, 0, "ALBUM\0SONG O");
     putTextPack(block, 1, 0x80, 1, 1, "NE\0SONG TWO\0");
     putTextPack(block, 2, 0x81, 0, 2, "THE BAND\0\t\0\t"); // the performer of every track is the album's
-    sc.addBlock(block, 98);
+    addInterleaved(sc, {block}, 98);
     REQUIRE(sc.rwPacksByMode().at(4) == 3);
-    REQUIRE(sc.rwPacksByMode().at(0) == 1);
+    REQUIRE(sc.rwPacksByMode().at(0) == 2);
     const auto &text = sc.cdText();
     REQUIRE(text.at({0, 0x80, 0}) == "ALBUM");
     REQUIRE(text.at({0, 0x80, 1}) == "SONG ONE");
@@ -197,14 +234,14 @@ TEST_CASE("Graphics packs are counted by instruction", "[SubcodeDecoder]") {
     block[4] |= 5;    // to colour 5
     block[24] |= 0x09;
     block[25] |= 6; // a tile block
-    sc.addBlock(block, 98);
+    addInterleaved(sc, {block}, 98);
     REQUIRE(sc.graphics().packs == 2);
     REQUIRE(sc.graphics().by_instruction.at(1) == 1);
     REQUIRE(sc.graphics().by_instruction.at(6) == 1);
     REQUIRE(sc.rwPacksByMode().at(1) == 2);
     const auto summary = sc.summary();
     REQUIRE(summary[summary.size() - 2] == "  graphics instructions 1: 1, 6: 1");
-    REQUIRE(summary.back() == "  graphics screen: 2 packs drawn, 0 refused, last change at 0.013 s");
+    REQUIRE(summary.back() == "  graphics screen: 2 packs drawn, 0 refused, last change at 0.040 s");
     REQUIRE(sc.graphicsScreen().packsApplied() == 2);
-    REQUIRE(sc.graphics().last_change_frame == 98);
+    REQUIRE(sc.graphics().last_change_frame == 294); // the tile pack is whole eight packs on
 }

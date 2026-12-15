@@ -264,24 +264,56 @@ void SubcodeDecoder::handleQ(const std::array<uint8_t, 96> &symbols, bool pause,
 }
 
 void SubcodeDecoder::handleRw(const std::array<uint8_t, 96> &symbols, int64_t efm_frame, const std::array<bool, 96> &erased) {
+    // A gap in the blocks (the EFM decoder re-framing) breaks the interleave
+    if (m_rw_last_frame >= 0 && efm_frame != m_rw_last_frame + 98)
+        m_rw_received.clear();
+    m_rw_last_frame = efm_frame;
     for (int pack = 0; pack < 4; pack++) {
-        const uint8_t *p = &symbols[24 * pack];
+        RawPack raw{};
+        for (int i = 0; i < 24; i++) {
+            raw.symbols[i] = symbols[24 * pack + i] & 0x3f;
+            raw.erased[i] = erased[24 * pack + i];
+        }
+        m_rw_received.push_back(raw);
+        if (m_rw_received.size() < 8)
+            continue;
+        // The pack whose last symbols arrived now: symbol i from the pack
+        // received i mod 8 after its first, then the three swaps undone
+        const size_t first = m_rw_received.size() - 8;
+        uint8_t p[24];
+        bool e[24];
+        for (int i = 0; i < 24; i++) {
+            p[i] = m_rw_received[first + i % 8].symbols[i];
+            e[i] = m_rw_received[first + i % 8].erased[i];
+        }
+        for (const auto [a, b] : {std::pair{1, 18}, std::pair{2, 5}, std::pair{3, 23}}) {
+            std::swap(p[a], p[b]);
+            std::swap(e[a], e[b]);
+        }
+        handlePack(p, e, efm_frame);
+        if (m_rw_received.size() > 64)
+            m_rw_received.erase(m_rw_received.begin(), m_rw_received.end() - 8);
+    }
+}
+
+void SubcodeDecoder::handlePack(const uint8_t p[24], const bool erased[24], int64_t efm_frame) {
+    {
         // Some discs leave the unused channels at one rather than zero; a
         // pack of ones with a few symbols misread (the symbols have no
         // parity of their own here) is still one of those
         bool any_erased = false;
         int ones = 0;
         for (int i = 0; i < 24; i++) {
-            any_erased |= erased[24 * pack + i];
+            any_erased |= erased[i];
             ones += (p[i] & 0x3f) == 0x3f;
         }
         if (any_erased) {
             m_rw_erased++;
-            continue;
+            return;
         }
         if ((p[0] & 0x3f) == 0x3f && ones >= 20) {
             m_rw_ones++;
-            continue;
+            return;
         }
         const int first = p[0] & 0x3f;
         const int mode = first >> 3, item = first & 7;
@@ -304,9 +336,9 @@ void SubcodeDecoder::handleRw(const std::array<uint8_t, 96> &symbols, int64_t ef
                 }
                 if (m_dump) {
                     std::string data;
-                    for (int i = 4; i < 20; i++)
-                        data += std::format("{}{:02x}", i > 4 ? " " : "", p[i] & 0x3f);
-                    dump(std::format("{:9.3f} RW graphics item {} instruction {} data {}", efm_frame / 7350.0, item,
+                    for (int i = 0; i < 24; i++)
+                        data += std::format("{}{:02x}", i > 0 ? " " : "", p[i] & 0x3f);
+                    dump(std::format("{:9.3f} RW graphics item {} instruction {} symbols {}", efm_frame / 7350.0, item,
                                      instruction, data));
                 }
                 break;

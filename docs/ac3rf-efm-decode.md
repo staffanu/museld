@@ -139,12 +139,15 @@ the lead-in the table of contents, one entry per line (`point a0 first track 01 
 mode 2 the catalogue number (UPC/EAN); mode 3 the track's ISRC; mode 4, which laserdiscs use
 for their digital sound, the same layout as mode 1 with the chapter as the track. An all-zero
 Q frame, which the digital sound track of some laserdiscs carries, prints as `Q empty`. The R-W
-channels print one line per pack of 24 six-bit symbols that holds graphics (CD+G and CD+EG,
-which LD-G karaoke discs use: the instruction and the sixteen data symbols), CD-TEXT (the pack's
-type, track, sequence number and its twelve text bytes, after its CRC) or another non-zero
-mode; packs of zeros, of ones (which some pressings leave the unused channels at) and packs with
-a symbol the EFM decoder could not read are only counted. The graphics packs' own
-Reed-Solomon parity is not checked.
+channels are first deinterleaved as the standard lays them on the disc (a CD drive does this in
+its firmware, so CD+G software never sees it): within a pack the symbols 1 and 18, 2 and 5, and 3
+and 23 are swapped, and symbol i of a pack is sent i mod 8 packs after its first symbol, so a pack
+is whole seven packs after it began. Then one line prints per pack of 24 six-bit symbols that
+holds graphics (CD+G and CD+EG, which karaoke discs and the LD-G subtitle track of late laserdiscs
+use: the instruction and all 24 symbols), CD-TEXT (the pack's type, track, sequence number and its
+twelve text bytes, after its CRC) or another non-zero mode; packs of zeros, of ones (which some
+pressings leave the unused channels at) and packs with a symbol the EFM decoder could not read are
+only counted. The graphics packs' own Reed-Solomon parity is not checked.
 
 The graphics packs are also drawn. CD+G (the TV graphics of karaoke discs, and of the LD-G
 subtitle track on late laserdiscs with digital sound) is a 300 by 216 pixel screen of 4-bit
