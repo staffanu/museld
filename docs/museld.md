@@ -247,8 +247,9 @@ A `--write` file carries the captions as a subtitle stream as well, timed agains
 
 Some laserdiscs carry graphics in the subcode of their digital sound track, the CD+G
 format of karaoke CDs: the LD-G subtitle track of late Pioneer Japan film discs (LDDB lists
-it as "CC/LD-G") and the lyrics of LD-G karaoke discs. museld decodes them whenever it decodes
-the EFM track and draws the 300 by 216 pixel screen over the standard picture, with the
+it as "CC/LD-G") and the lyrics of LD-G karaoke discs. They come with the EFM track, so museld
+shows them while that is the audio played (`--efm`, the A key), and draws the 300 by 216 pixel
+screen over the standard picture, with the
 transparency the disc sets per colour, below any text subtitles, so a caption track and the
 LD-G track can be compared at once. The disc positions its graphics itself, which is why they
 are a layer of their own and not a subtitle track.
@@ -264,11 +265,9 @@ disc.
 |---|---|
 | `--ldg <list>` | The channels drawn, numbers 0 to 15 comma separated, or `off`; channel 0 alone by default, as a player shows it |
 
-Wanting graphics has the EFM track decoded beside the audio played. A disc that shows no
-graphics packs in its first 15 s of EFM stops that until the channels are changed, so a disc
-without a digital track or without graphics costs little (the packs that set up a cue come
-long before its first tile, so a subtitle disc is known within a second of its programme). The decoder keeps the
-screen in step with the sound it came with; a change of channels takes effect at the next
+With the analog track playing the graphics are not decoded: the EFM demodulation they need
+is the costlier of the two, and the Apple TV cannot run both in real time. The decoder keeps
+the screen in step with the sound it came with; a change of channels takes effect at the next
 frame decoded, not on a paused picture. The graphics are drawn on the screen only: a `--write`
 file does not carry them, and `--export-frame` takes them with `MUSELD_EXPORT_OVERLAYS=1`.
 The graphics are not read on MUSE discs. `ac3rf-efm-decode --graphics-filename` writes the same

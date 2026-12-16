@@ -78,7 +78,8 @@ player/            — Main C++ project (museld player + ac3rf-efm-decode librar
                      karaoke lyrics) blended over the standard picture from the
                      Decoder::GraphicsFrame the SDTV decoder delivers with the field whose
                      audio it belongs to; the channels (PlayerState::ldg_channels, --ldg, the
-                     Subtitles page's toggles, remembered per disc) are drawn by the decoder
+                     Subtitles page's toggles, remembered per disc) are drawn by the decoder,
+                     only while the EFM track is the audio played
     ocr/           — Live subtitle OCR + translation (PP-OCR on ONNX Runtime, no OpenCV):
                      OcrEngine, OcrWorker thread, Vulkan band readback, TranslationWorker
                      (OpenAI-compatible HTTP, cpp-httplib + nlohmann/json).  Built with
@@ -672,11 +673,11 @@ is read (`renderRgba(mask)`) and can be switched at any time.  The player (2026-
 it: `SdtvDecoder` renders a `GraphicsFrame` with `DecodeControls::ldg_channels` whenever the
 screen or the channels change and delays it like the EFM audio (one frame on NTSC, two on
 PAL) so it reaches the output with the field whose sound it came with; `GraphicsOverlay`
-stretches it over the standard picture's columns and all its rows; wanting graphics puts the
-EFM track among the extra tracks demodulated (`ReaderControls::setExtraAudioTracks`), which a
-disc showing no graphics pack in 15 s of EFM turns off again until the channels change (any
-pack counts: Insurrection's first tile comes at 73 s, its presets from the first second).  Not on MUSE, not
-in `--write` files.
+stretches it over the standard picture's columns and all its rows.  The graphics come only
+while the EFM track is the audio played (Staffan's rule, 2026-12-16: an EFM feature, and the
+Apple TV cannot demodulate EFM and analog together in real time, 17.7 ms per 13.1 ms block on
+its one audio worker); the menu's channel toggles are hidden otherwise.  Not on MUSE, not in
+`--write` files.
 
 **MUSE path:**
 ```

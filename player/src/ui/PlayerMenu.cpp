@@ -238,16 +238,13 @@ MenuPage *buildPlayerMenu(Menu &menu, const PlayerMenuBindings &b, MenuPage *ope
                                        [&s] { return !s.subtitle_track_names.empty(); }));
     subtitles->items.push_back(action("No subtitle tracks", "", [] {}, [&s] { return s.subtitle_track_names.empty(); }));
     // The digital sound track's graphics (LD-G subtitles, karaoke lyrics):
-    // a toggle per CD+G channel the disc has used, as they appear
+    // a toggle per CD+G channel the disc has used, as they appear, while
+    // the EFM track is the audio played (the graphics come with it)
     for (int c = 0; c < 16; c++)
         subtitles->items.push_back(setting(std::format("LD-G channel {}", c), "",
                                            [&s, c] { return onOff(s.ldg_channels & (1 << c)); },
-                                           [&s, c](int) {
-                                               s.ldg_channels ^= (uint16_t)(1 << c);
-                                               s.ldg_probe_done = false; // look for graphics again
-                                               s.ldg_probe_seconds = 0;
-                                           },
-                                           [&s, c] { return (s.ldg_channels_seen & (1 << c)) != 0; }));
+                                           [&s, c](int) { s.ldg_channels ^= (uint16_t)(1 << c); },
+                                           [b, c] { return b.audio_track == AudioTrack::eEfm && (b.state.ldg_channels_seen & (1 << c)) != 0; }));
 
     // Playback
     playback->items.push_back(setting("Playing", "SPACE", [&s] { return s.paused ? "PAUSED" : "PLAYING"; },

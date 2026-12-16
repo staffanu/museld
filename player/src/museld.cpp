@@ -364,8 +364,6 @@ static uint16_t ldgChannelsFromList(const std::string &list) {
     return mask;
 }
 
-static constexpr double c_ldg_probe_seconds = 15;
-
 static std::string ldgChannelsList(uint16_t mask) {
     std::string list;
     for (int c = 0; c < 16; c++)
@@ -804,27 +802,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                 throw std::runtime_error(std::format("--signature-write: {}", x.what()));
             }
         }
-        // The tracks decoded besides the one played: the file's, and the EFM
-        // track whenever its graphics are wanted (the reader demodulates it then)
-        const auto wanted_extra_tracks = [&] {
-            std::vector<AudioTrack> tracks = extra_tracks;
-            if (!is_muse && state.ldg_channels && (state.ldg_present || !state.ldg_probe_done)
-                && audio_track != AudioTrack::eEfm
-                && std::find(tracks.begin(), tracks.end(), AudioTrack::eEfm) == tracks.end())
-                tracks.push_back(AudioTrack::eEfm);
-            return tracks;
-        };
-        std::vector<AudioTrack> demodulated_extra_tracks = extra_tracks; // what the reader was last told
-        const auto update_extra_tracks = [&] {
-            const auto wanted = wanted_extra_tracks();
-            if (wanted != demodulated_extra_tracks && reader_controls.setExtraAudioTracks) {
-                reader_controls.setExtraAudioTracks(wanted);
-                demodulated_extra_tracks = wanted;
-            }
-        };
-        update_extra_tracks();
         auto make_controls = [&](bool redo) {
-            update_extra_tracks();
             return Decoder::DecodeControls{
                     audio_track,
                     state.analog_cx_mode,
@@ -840,7 +818,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                     state.position_search != nullptr && !redo,
                     state.temporal_nr,
                     state.edge_directed,
-                    wanted_extra_tracks(),
+                    extra_tracks,
                     signature_writer != nullptr,
                     state.tint_degrees,
                     state.click_repair,
@@ -1157,18 +1135,6 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                 }
                 state.ldg_frame = g;
                 state.last_decoded.graphics.reset();
-            }
-            // A disc without graphics on its digital sound track (or without
-            // the track) does not keep the EFM decoder running for them
-            if (!is_muse && state.ldg_channels && !state.ldg_present && !state.ldg_probe_done
-                && state.last_decoded.decoded && !state.paused && audio_track != AudioTrack::eEfm) {
-                state.ldg_probe_seconds += seconds_per_iteration;
-                if (state.ldg_probe_seconds >= c_ldg_probe_seconds) {
-                    state.ldg_probe_done = true;
-                    log.info(eApplication, std::format("no graphics on the digital sound track in {:.0f} s: its decoding "
-                                                       "for them stops (changing the LD-G channels looks again)",
-                                                       state.ldg_probe_seconds));
-                }
             }
             if (cc_track_index >= 0 && state.last_decoded.cc_bytes && subtitle_tracks && !hidden()) {
                 // After a seek the caption memories describe the abandoned
@@ -2134,7 +2100,6 @@ PlayOutcome process_file(Logger &log, const string &executable_dir, PlayerSurfac
             reader_controls.signalPresent = [&reader]() { return reader.signalPresent(); };
             reader_controls.otherTypeDetected = [&reader]() { return reader.otherTypeDetected(); };
         }
-        reader_controls.setExtraAudioTracks = [&reader](const std::vector<AudioTrack> &tracks) { reader.setExtraAudioTracks(tracks); };
         if (reader.efmAdaptiveFilterSize() >= 0) { // RF input: the reader runs an EFM demodulator
             reader_controls.efmFilterSize = [&reader]() { return reader.efmAdaptiveFilterSize(); };
             reader_controls.setEfmFilterSize = [&reader](int size) { reader.setEfmAdaptiveFilterSize(size); };
@@ -2735,10 +2700,10 @@ int main(int argc, char *argv[]) {
         signature_write_path = *(it++);
     });
     options.option("--ldg", "LIST", "The CD+G channels of the digital sound track's graphics (the LD-G subtitles "
-                                    "of some laserdiscs, karaoke lyrics) drawn over the picture: channel numbers "
-                                    "0-15 comma separated, or off; channel 0 alone by default, as a player "
-                                    "shows it.  The menu's Subtitles page toggles the channels a disc uses; "
-                                    "remembered per disc", [&] () -> void {
+                                    "of some laserdiscs, karaoke lyrics) drawn over the picture while the EFM "
+                                    "track is the audio played: channel numbers 0-15 comma separated, or off; "
+                                    "channel 0 alone by default, as a player shows it.  The menu's Subtitles "
+                                    "page toggles the channels a disc uses; remembered per disc", [&] () -> void {
         ldg_given = *(it++);
         if (ldg_given != "off")
             ldgChannelsFromList(ldg_given); // refuses a bad list

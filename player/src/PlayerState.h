@@ -85,19 +85,15 @@ struct PlayerState {
     int subtitle_primary = -1;   // bottom of the frame
     int subtitle_secondary = -1; // top of the frame
     // The CD+G graphics of the digital sound track (LD-G subtitles, karaoke
-    // lyrics): the channels drawn (bit n for channel n; channel 0 alone by
-    // default, as a player shows it), the channels the disc has used, and
-    // the screen as the decoder last rendered it, drawn over the picture
-    // below the text subtitles (GraphicsOverlay)
+    // lyrics), decoded while the EFM track is the audio played: the channels
+    // drawn (bit n for channel n; channel 0 alone by default, as a player
+    // shows it), the channels the disc has used, and the screen as the
+    // decoder last rendered it, drawn over the picture below the text
+    // subtitles (GraphicsOverlay)
     uint16_t ldg_channels = 1;
     uint16_t ldg_channels_seen = 0;
     bool ldg_present = false; // the track has sent graphics packs (a channel is known only once a tile names it)
     std::shared_ptr<const Decoder::GraphicsFrame> ldg_frame;
-    // Wanting graphics has the EFM track demodulated and decoded besides the
-    // audio played; a disc that shows none in its first half minute of EFM
-    // stops that (set here), until the channels are changed again
-    bool ldg_probe_done = false;
-    double ldg_probe_seconds = 0; // playback seconds the EFM track has been decoded without graphics
 
     Decoder::DecodedField last_decoded{};
 

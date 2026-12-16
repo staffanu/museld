@@ -98,8 +98,8 @@ public:
         bool click_repair = true;
         // SDTV: the CD+G channels of the digital sound track's graphics
         // (LD-G subtitles, karaoke lyrics) drawn into DecodedField::graphics,
-        // bit n for channel n; 0 draws nothing.  Wanting any needs the EFM
-        // track decoded: audio_track or extra_tracks must name it
+        // bit n for channel n; 0 draws nothing.  They come with the EFM
+        // track's decoding, so only while audio_track (or extra_tracks) names it
         uint16_t ldg_channels = 1;
     };
 

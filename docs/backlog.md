@@ -151,15 +151,15 @@ Last revised 2026-11-23.
   by side), the screen keeping a plane per channel so the mask applies when read; the SDTV
   decoder delays the rendered screen like the EFM audio, the overlay stretches it over the
   standard picture, the Subtitles page toggles the channels the disc has used, `--ldg` and
-  the per-disc memory set them, channel 0 alone the default, and a disc without graphics in
-  its first 15 s of EFM stops the extra decoding (any graphics pack counts, a tile naming a
-  channel may come a minute later).  Checked on Insurrection side 1: the
+  the per-disc memory set them, channel 0 alone the default.  Checked on Insurrection side 1: the
   English in the letterbox bar, the Japanese over the picture, each on its own channel.  Not
   done: MUSE discs, the graphics in `--write` files, a channel change on a paused picture.
   On the Apple TV (same day, docs/tvos-port.md): fine with the EFM track as the audio
   (29.8 frames/s, no underrun), too slow with the analog track (22 frames/s), since the one
   audio worker then runs the EFM demodulation (12.2 ms) and the analog (5.5 ms) in a 13.1 ms
-  block.  Open: the analog demodulation on a second worker, pipelined after the EFM one.
+  block.  Settled by rule rather than a second worker (CPU is scarce there too): the graphics
+  come only while the EFM track is the audio played, which is what an EFM feature suggests
+  anyway; the extra decoding and its 15 s probe went.
 - 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines
   of the same lead-in frames that announce the side (not in frames with PF set on line 564,
   which turned out to be transit frames with nothing in them): 128 words in line 564's format

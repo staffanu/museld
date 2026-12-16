@@ -98,10 +98,10 @@ TestFlight (the *TestFlight* entry under Done).
   and an underrun every 0.4 s: the one audio worker then runs both demodulators, EFM 12.2 ms
   and analog 5.5 ms per 13.1 ms block, and the demodulator thread waits 10.5 ms per block for
   a vacant block.  Baseline (graphics off, analog audio): 29.8 frames/s, one underrun at the
-  start.  So the box plays LD-G discs with their digital sound; with the analog track it
-  would need the analog demodulation on a worker of its own (a two-stage pipeline, EFM then
-  analog, keeps the order; the A10X has the cores), which is also what `--write-audio
-  analog,efm` needs there.
+  start.  So the box plays LD-G discs with their digital sound, and that is the rule now on
+  every platform: the graphics come only while the EFM track is the audio played (a second
+  worker for the analog demodulation would have been the alternative, and also what
+  `--write-audio analog,efm` would need there; CPU is scarce on the box, so not pursued).
 
 ## To do, in order
 
