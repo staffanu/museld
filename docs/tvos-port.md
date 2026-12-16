@@ -90,6 +90,19 @@ TestFlight (the *TestFlight* entry under Done).
   Per-shader GPU timestamps are useless under MoltenVK (one resolve at the end: the
   first shader gets the whole chain, the rest read the 37 us granularity).
 
+- **LD-G graphics measured on the A1842** (2026-12-16, Star Trek: Insurrection side 1 from
+  the NAS over HTTP, 150 s from 60 s in, `--log P3A3`): with the EFM track as the audio and
+  the English channel drawn, 29.8 frames/s and no underrun, the audio worker's EFM
+  demodulation 12.3 ms of the 13.1 ms block budget, the graphics overlay not measurable in
+  the display time.  With the analog track as the audio and the graphics on, 22.0 frames/s
+  and an underrun every 0.4 s: the one audio worker then runs both demodulators, EFM 12.2 ms
+  and analog 5.5 ms per 13.1 ms block, and the demodulator thread waits 10.5 ms per block for
+  a vacant block.  Baseline (graphics off, analog audio): 29.8 frames/s, one underrun at the
+  start.  So the box plays LD-G discs with their digital sound; with the analog track it
+  would need the analog demodulation on a worker of its own (a two-stage pipeline, EFM then
+  analog, keeps the order; the A10X has the cores), which is also what `--write-audio
+  analog,efm` needs there.
+
 ## To do, in order
 
 ### 1. On the device
