@@ -5,12 +5,77 @@ Raspberry Pi 5. The short answer is no, and not by a margin that tuning can clos
 decodes at about **1 frame per second against a 29.97 fps target**, and the Pi's V3D GPU
 turns out to be no faster than software rendering on the four Cortex-A76 cores.
 
+That was July 2026, and the sections from **Verdict** on describe that state.  The next section
+is a second look in December 2026, with a newer system and newer code: about **4 fps for NTSC and
+1 fps for MUSE, on the CPU**, with the GPU further behind than before.  The conclusion stands.
+
 The investigation is still written up here because the reasons are specific and several of
 them are portability bugs that matter beyond this board.
 
 Measured on a Raspberry Pi 5 Model B (4 GB), Debian bookworm, kernel 6.1.69, Mesa 24.2.8
 (V3DV, `V3D 7.1.7.0`), on 2026-07-23. Captures: a 40 MHz NTSC `.lds` and a `muse-16`/`u16`
 MUSE capture.
+
+## December 2026
+
+Measured 2026-12-16 on a Pi 5 with 8 GB, Debian 13 trixie, kernel 6.18.65,
+Mesa 26.2.8 (V3DV `V3D 7.1.7.0`; llvmpipe on LLVM 19), master 0fd5200. `--no-sync`, runs of about
+45 s, no thermal throttling. The NTSC input is a 40 MHz `.lds`; the MUSE input is `muse-16`, so it
+includes **no RF demodulation** (there was no MUSE RF capture on the machine). Frames per second,
+against 30 for real time:
+
+| | July code, V3D | July code, llvmpipe | December code, V3D | December code, llvmpipe |
+|---|---|---|---|---|
+| NTSC | 0.96 | 1.04 (*) | 0.79 | 3.7-4.1 |
+| NTSC, `--no-dropout` | - | 1.31 (*) | 0.79 | 4.1 |
+| NTSC, also no 3D comb, edge-directed or film mode | - | - | 0.88 | 4.5 |
+| MUSE (`muse-16`) | 2.1 | 1.8 | 0.2 | 1.0 |
+
+(*) Measured in July on Mesa 24.2.8; everything else is on Mesa 26.2.8. The July code hangs on
+today's llvmpipe with NTSC input, one thread spinning at 100% before the first field (not
+investigated), so how much of the llvmpipe gain is museld's and how much Mesa's is unknown.
+
+- **V3D did not gain from the new driver**: the July code went from 0.92 to 0.96 fps on NTSC.
+- **llvmpipe is now about five times faster than V3D** on both inputs.
+- **MUSE is slower than in July** on both devices. `filter_diamond.comp` dominates: its two large
+  dispatches take 0.8 s and 2.3 s on V3D, 75 ms and 216 ms on llvmpipe. The 7x13 kernel of
+  2026-11-20 is the likely cause, but was not isolated by a test.
+- **NTSC on V3D**: `sdtv_decode_single_field` 247 ms per field, `sdtv_deemphasis` 100 ms per
+  dispatch, two a frame (llvmpipe: 16 ms and 4-5 ms). In the demodulator `envelope_block_sums`
+  alone takes 72 ms of a block whose budget is 13.1 ms (llvmpipe: 4.6 ms).
+- **NTSC on llvmpipe**: demodulation takes about 34 ms per 13.1 ms block, 2.6x too slow by itself.
+- **V3D's picture is right**: against llvmpipe 98.9% of subpixels are identical on an NTSC frame
+  (max difference 1/255) and 96.5% on a MUSE frame (max 7/255).
+
+### What changed in the driver
+
+- Mesa 26.2.8 reports `shaderFloat16`, `shaderInt16` and `shaderInt8` on V3D, which 24.2.8 and
+  25.0.7 did not, and a `maxComputeSharedMemorySize` of 32768. Whether the 16-bit arithmetic is
+  native or still promoted was not checked.
+- Unpatched master therefore no longer falls back to llvmpipe on its own: it picks V3D and stops
+  with "No available memory for host access type 4", as there is still no `eHostCached` memory
+  type. `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` selects llvmpipe, the faster
+  device anyway.
+- `maxPerStageDescriptorStorageBuffers` is still 8. Five shaders now bind more, up to 16 in
+  `sdtv_decode_single_field.comp`; they run correctly with master's check out of the way.
+
+### Building
+
+The stock toolchain is enough on trixie, none of the clang and Vulkan-Headers steps below:
+
+```bash
+sudo apt-get install cmake pkg-config libvulkan-dev glslc libsdl3-dev libflac++-dev
+cmake -S player -B player/build-pi5 -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DUSE_LIBAV=OFF -DUSE_OCR=OFF -DBUILD_AC3RF_DECODE=OFF
+cmake --build player/build-pi5 --target museld -j4
+```
+
+### State of the branch
+
+Master was merged in December. Of the patches listed under **Changes in this branch**, the workgroup
+clamp is gone (master does it itself), the optional 16-bit features matter only for Mesa versions
+before they were reported, and the uncached memory fallback is still needed. New is that
+`ComputeShader` warns on stderr instead of refusing a shader that exceeds the descriptor limits.
 
 ## Verdict
 
