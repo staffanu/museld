@@ -65,6 +65,10 @@ struct ReaderControls {
     // Seconds the analog track has had no carrier (RF input with an analog
     // track only): the automatic fallback to the EFM track reads it
     std::function<double()> analogSilentSeconds;
+    // The tracks demodulated besides the one played (a --write file's
+    // streams, the EFM track for its graphics); empty for a reader without
+    // the choice.  After the fields the player initialises positionally
+    std::function<void(const std::vector<AudioTrack> &)> setExtraAudioTracks;
     // The disc's frame rate, what its frame numbers count (the position search)
     double frames_per_second = 0;
 };

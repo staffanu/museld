@@ -1,0 +1,48 @@
+#version 450
+// The CD+G graphics plane of a laserdisc's digital sound track (LD-G
+// subtitles, karaoke lyrics) blended over the picture: the 300 x 216 RGBA
+// screen is stretched over the standard picture's rectangle of the decoded
+// image, sampled bilinearly, and mixed in by its alpha, which the disc's
+// transparency table set per colour.  Invoked over the rectangle, offset by
+// its corner.
+#include "muse.h"
+
+layout(push_constant) uniform PushConstants {
+    uint dst_x0;
+    uint dst_y0;
+    uint dst_width;
+    uint dst_height;
+    uint src_width;
+    uint src_height;
+};
+
+layout(set = 0, binding = 0) buffer readonly ScreenBuffer {
+    uint screen[]; // RGBA8, R in the low byte, row by row
+};
+// The image twice, read-only and write-only (see fill_rect.comp)
+layout(set = 0, binding = 1, rgba32f) uniform readonly image2D frame_in_image;
+layout(set = 0, binding = 2, rgba32f) uniform writeonly image2D frame_out_image;
+
+vec4 texel(int x, int y) {
+    x = clamp(x, 0, int(src_width) - 1);
+    y = clamp(y, 0, int(src_height) - 1);
+    const uint v = screen[y * int(src_width) + x];
+    return vec4(float(v & 0xffu), float((v >> 8) & 0xffu), float((v >> 16) & 0xffu), float(v >> 24)) / 255.0;
+}
+
+void main() {
+    const uint x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
+    if (x >= dst_width || y >= dst_height)
+        return;
+    // The source position of this output pixel's centre, in source pixels
+    const float sx = (float(x) + 0.5) * float(src_width) / float(dst_width) - 0.5;
+    const float sy = (float(y) + 0.5) * float(src_height) / float(dst_height) - 0.5;
+    const int ix = int(floor(sx)), iy = int(floor(sy));
+    const float fx = sx - float(ix), fy = sy - float(iy);
+    const vec4 c = mix(mix(texel(ix, iy), texel(ix + 1, iy), fx), mix(texel(ix, iy + 1), texel(ix + 1, iy + 1), fx), fy);
+    if (c.a <= 0.0)
+        return;
+    const ivec2 at = ivec2(x + dst_x0, y + dst_y0);
+    const vec4 was = imageLoad(frame_in_image, at);
+    imageStore(frame_out_image, at, vec4(mix(was.rgb, c.rgb, c.a), 1.0));
+}

@@ -93,6 +93,7 @@ struct SubcodeDump {
 struct GraphicsDump {
     static constexpr int64_t c_settle_frames = 7350 / 2, c_continuous_frames = 5 * 7350;
     std::string prefix;
+    uint16_t channels = 0xffff; // the CD+G channels drawn
     FILE *index = nullptr;
     uint64_t written_version = 0;
     int64_t written_frame = -1;
@@ -100,7 +101,7 @@ struct GraphicsDump {
     int64_t last_frame = 0;                             // the EFM frame count of the last block seen
     std::vector<std::pair<double, std::string>> frames; // time, file name
 
-    explicit GraphicsDump(const std::optional<std::string> &filename) {
+    GraphicsDump(const std::optional<std::string> &filename, uint16_t channels_drawn) : channels(channels_drawn) {
         if (!filename)
             return;
         prefix = *filename;
@@ -132,7 +133,7 @@ struct GraphicsDump {
     }
     void write(const CdGraphics &screen, int64_t efm_frame, int64_t last_change_frame) {
         const std::string name = std::format("{}-{:04d}-{:09.3f}.png", prefix, count++, efm_frame / 7350.0);
-        const auto rgba = screen.renderRgba();
+        const auto rgba = screen.renderRgba(channels);
         if (!stbi_write_png(name.c_str(), CdGraphics::c_width, CdGraphics::c_height, 4, rgba.data(), CdGraphics::c_width * 4))
             throw std::runtime_error(std::format("Unable to write {}", name));
         fprintf(index, "%9.3f %s (%lld packs drawn, changed at %.3f s)\n", efm_frame / 7350.0, name.c_str(),
@@ -204,9 +205,8 @@ void processFile(Logger &logger, Operation input_type,
                 efm_decoder.setSymbolDebugFilename(*efm_symbol_debug_filename);
             SubcodeDump subcode_dump(efm_subcode_filename);
             efm_decoder.subcode().setDumpFile(subcode_dump.file);
-            GraphicsDump graphics_dump(efm_graphics_filename);
+            GraphicsDump graphics_dump(efm_graphics_filename, efm_graphics_channels);
             graphics_dump.attach(efm_decoder);
-            efm_decoder.subcode().graphicsScreen().setChannels(efm_graphics_channels);
             EfmPcmProcessor efm_pcm_processor(logger, concealment_impl, concealment_debug_filename);
 
             std::vector<float> reclocked_data;
@@ -246,9 +246,8 @@ void processFile(Logger &logger, Operation input_type,
                 efm_decoder.setSymbolDebugFilename(*efm_symbol_debug_filename);
             SubcodeDump subcode_dump(efm_subcode_filename);
             efm_decoder.subcode().setDumpFile(subcode_dump.file);
-            GraphicsDump graphics_dump(efm_graphics_filename);
+            GraphicsDump graphics_dump(efm_graphics_filename, efm_graphics_channels);
             graphics_dump.attach(efm_decoder);
-            efm_decoder.subcode().graphicsScreen().setChannels(efm_graphics_channels);
             EfmPcmProcessor efm_pcm_processor(logger, concealment_impl, concealment_debug_filename);
 
             // Reading floats is "wrong" but this is a very unusual use case, so whatever makes the shortest code

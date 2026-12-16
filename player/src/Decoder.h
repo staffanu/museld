@@ -96,6 +96,21 @@ public:
         // MUSE: replace the demodulator's cycle slips (clicks) from the
         // same-phase neighbour frames (--no-click-repair turns it off)
         bool click_repair = true;
+        // SDTV: the CD+G channels of the digital sound track's graphics
+        // (LD-G subtitles, karaoke lyrics) drawn into DecodedField::graphics,
+        // bit n for channel n; 0 draws nothing.  Wanting any needs the EFM
+        // track decoded: audio_track or extra_tracks must name it
+        uint16_t ldg_channels = 1;
+    };
+
+    // The CD+G graphics screen of the digital sound track as it stands at a
+    // field, rendered with the channels of DecodeControls::ldg_channels and
+    // the disc's transparency per colour (CdGraphics::renderRgba)
+    struct GraphicsFrame {
+        std::vector<uint8_t> rgba; // 300 x 216 x 4
+        uint64_t version;          // the screen's version drawn
+        uint16_t channels;         // the channels drawn
+        uint16_t channels_seen;    // the channels the disc has used so far, bit n for channel n
     };
 
     // One audio track's output of a field, for the file writer
@@ -145,6 +160,10 @@ public:
         // each pair exactly once; always unset for decoders without captions
         // (MUSE).
         std::optional<std::pair<uint8_t, uint8_t>> cc_bytes;
+        // The digital sound track's graphics screen when it changed (or the
+        // channels asked for did) in the stretch whose audio this field
+        // carries, else null; the player keeps the last one.  SDTV only
+        std::shared_ptr<const GraphicsFrame> graphics;
         // Film mode status for the disc info overlay; empty for decoders
         // without film mode (MUSE).  The detail part changes per field, so
         // the overlay only appends it while paused, where it can be read.

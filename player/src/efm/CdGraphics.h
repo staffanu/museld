@@ -33,8 +33,12 @@
 // A tile block names a channel (0-15) in the upper bits of its two colour
 // symbols; a player shows channel 0 and the channels the viewer turns on,
 // which is how a disc offers alternative texts (two languages on a
-// subtitle disc, alternative lyrics on a karaoke one).  `setChannels`
-// chooses them; tiles of other channels are counted and not drawn.
+// subtitle disc, alternative lyrics on a karaoke one).  Every tile is
+// drawn, each on its channel's own plane with a stamp of when, over a base
+// plane that the presets and scroll fills paint; what a pixel shows for a
+// given set of channels is the latest tile among them, else the base.  So
+// the channels are chosen when the screen is read (`indexAt`,
+// `renderRgba`), and a viewer can switch them at any time.
 //
 // The packs come with their parity already applied (the subcode decoder's
 // Reed-Solomon over GF(64)); a pack whose instruction or position is still
@@ -62,25 +66,24 @@ public:
     [[nodiscard]] int64_t packsRefused() const { return m_refused; }
 
     // The colour index at a screen position, as displayed (the scroll offset
-    // applied; beyond the shifted edge the border colour's index)
-    [[nodiscard]] int indexAt(int x, int y) const;
+    // applied; beyond the shifted edge the border colour's index) with the
+    // given channels' tiles showing (bit n for channel n)
+    [[nodiscard]] int indexAt(int x, int y, uint16_t channels = 0xffff) const;
     // The colour index as stored, before the display offset
-    [[nodiscard]] int storedIndexAt(int x, int y) const { return m_pixels[y * c_width + x]; }
+    [[nodiscard]] int storedIndexAt(int x, int y, uint16_t channels = 0xffff) const;
     [[nodiscard]] const std::array<Rgb, 16> &palette() const { return m_palette; }
     [[nodiscard]] Rgb colour(int index) const { return m_palette[index & 15]; }
     [[nodiscard]] int transparency(int index) const { return m_transparency[index & 15]; } // 0 opaque .. 63 clear
-    // The channels drawn, bit n for channel n (all by default)
-    void setChannels(uint16_t mask) { m_channels = mask; }
-    [[nodiscard]] uint16_t channels() const { return m_channels; }
     [[nodiscard]] const std::array<int64_t, 16> &tilesByChannel() const { return m_tiles_by_channel; }
+    [[nodiscard]] uint16_t channelsSeen() const; // bit n when channel n has had a tile
     static int tileChannel(const uint8_t data[16]) { return ((data[0] & 0x30) >> 2) | ((data[1] & 0x30) >> 4); }
     [[nodiscard]] int borderIndex() const { return m_border; }
     [[nodiscard]] int horizontalOffset() const { return m_h_offset; }
     [[nodiscard]] int verticalOffset() const { return m_v_offset; }
 
     // The displayed screen as RGBA, c_width x c_height x 4, the alpha from
-    // each colour's transparency
-    [[nodiscard]] std::vector<uint8_t> renderRgba() const;
+    // each colour's transparency, with the given channels' tiles showing
+    [[nodiscard]] std::vector<uint8_t> renderRgba(uint16_t channels = 0xffff) const;
 
     void clear();
 
@@ -91,10 +94,13 @@ private:
     void scroll(const uint8_t data[16], bool copy);
     void loadColours(const uint8_t data[16], int first);
 
-    std::vector<uint8_t> m_pixels; // c_width * c_height colour indices
+    std::vector<uint8_t> m_pixels; // c_width * c_height colour indices, every channel drawn
+    std::vector<uint8_t> m_base;   // the same without any tile: the presets and scroll fills
+    std::array<std::vector<uint8_t>, 16> m_plane;  // each channel's tiles
+    std::array<std::vector<uint32_t>, 16> m_stamp; // when each pixel of the plane was last painted, 0 never
+    uint32_t m_stamp_counter = 0;
     std::array<Rgb, 16> m_palette{};
     std::array<uint8_t, 16> m_transparency{};
-    uint16_t m_channels = 0xffff;
     std::array<int64_t, 16> m_tiles_by_channel{};
     int m_border = 0;
     int m_h_offset = 0, m_v_offset = 0;

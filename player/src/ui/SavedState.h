@@ -32,10 +32,11 @@ struct DiscSettings {
     std::string tint;        // the hue rotation in degrees (NTSC/PAL)
     std::string channels;    // stereo, left, right (the channels heard of two-channel audio)
     std::string repeat;      // on, off (play the file again when it ends)
+    std::string ldg;         // the CD+G graphics channels shown: a list "0,1", or off
     bool operator==(const DiscSettings &) const = default;
     bool empty() const {
         return aspect.empty() && overscan.empty() && audio.empty() && subtitle.empty() && subtitle2.empty()
-               && black_level.empty() && cx.empty() && tint.empty() && channels.empty() && repeat.empty();
+               && black_level.empty() && cx.empty() && tint.empty() && channels.empty() && repeat.empty() && ldg.empty();
     }
 };
 

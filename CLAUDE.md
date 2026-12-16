@@ -73,7 +73,12 @@ player/            — Main C++ project (museld player + ac3rf-efm-decode librar
                      SubtitleDiscovery (the .srt files beside an input, in its directory or
                      on its web server's index page; always looked for on tvOS),
                      EIA-608 closed caption decoder (live "CC" track on NTSC discs,
-                     line 21 sliced in sdtv/SdtvFrame; --cc-write saves <input>.CC.srt)
+                     line 21 sliced in sdtv/SdtvFrame; --cc-write saves <input>.CC.srt),
+                     GraphicsOverlay: the digital sound track's CD+G screen (LD-G subtitles,
+                     karaoke lyrics) blended over the standard picture from the
+                     Decoder::GraphicsFrame the SDTV decoder delivers with the field whose
+                     audio it belongs to; the channels (PlayerState::ldg_channels, --ldg, the
+                     Subtitles page's toggles, remembered per disc) are drawn by the decoder
     ocr/           — Live subtitle OCR + translation (PP-OCR on ONNX Runtime, no OpenCV):
                      OcrEngine, OcrWorker thread, Vulkan band readback, TranslationWorker
                      (OpenAI-compatible HTTP, cpp-httplib + nlohmann/json).  Built with
@@ -662,8 +667,15 @@ a stray character at the edge).  The languages are CD+G channels (the tile block
 symbols' upper bits): English on channel 1, Japanese on channel 2, nothing on 0, which a player
 shows always; the transparency instruction is a table of 16 levels (0 opaque, 63 clear), the
 text opaque and its box half clear on this disc, not CD+G's single transparent index.  The
-player does not use any of it yet beyond the pre-emphasis flag; the LD-G subtitle track is to
-be the screen drawn over the picture, not text, one track per channel the disc uses.
+screen keeps a plane per channel with a stamp per pixel, so the channels are chosen when it
+is read (`renderRgba(mask)`) and can be switched at any time.  The player (2026-12-16) draws
+it: `SdtvDecoder` renders a `GraphicsFrame` with `DecodeControls::ldg_channels` whenever the
+screen or the channels change and delays it like the EFM audio (one frame on NTSC, two on
+PAL) so it reaches the output with the field whose sound it came with; `GraphicsOverlay`
+stretches it over the standard picture's columns and all its rows; wanting graphics puts the
+EFM track among the extra tracks demodulated (`ReaderControls::setExtraAudioTracks`), which a
+disc showing none in 30 s of EFM turns off again until the channels change.  Not on MUSE, not
+in `--write` files.
 
 **MUSE path:**
 ```

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <charconv>
 #include <functional>
 #include <chrono>
 #include <csignal>
@@ -62,6 +63,7 @@
 #include "subtitles/SubtitleDiscovery.h"
 #include "subtitles/SubtitleFont.h"
 #include "subtitles/SubtitleOverlay.h"
+#include "subtitles/GraphicsOverlay.h"
 #include "input/InputReader.h"
 #include "input/InputReaderFactory.h"
 #include "InputProbe.h"
@@ -342,6 +344,36 @@ static std::string languageCode(const std::string &language) {
 
 // Returns the other type the content watch found, when the loop ended for
 // that; nullopt when the input ended or the user quit
+// The CD+G channel mask of a settings list ("0,1", or off) and back; a list
+// that is not channels 0-15 is refused
+static uint16_t ldgChannelsFromList(const std::string &list) {
+    if (list == "off")
+        return 0;
+    uint16_t mask = 0;
+    size_t at = 0;
+    while (at <= list.size()) {
+        const size_t end = std::min(list.find(',', at), list.size());
+        const std::string part = list.substr(at, end - at);
+        int c = -1;
+        if (part.empty() || std::from_chars(part.data(), part.data() + part.size(), c).ptr != part.data() + part.size()
+            || c < 0 || c > 15)
+            throw std::runtime_error(std::format("'{}' is not a list of LD-G channels 0-15 (or off)", list));
+        mask |= (uint16_t)(1 << c);
+        at = end + 1;
+    }
+    return mask;
+}
+
+static constexpr double c_ldg_probe_seconds = 30;
+
+static std::string ldgChannelsList(uint16_t mask) {
+    std::string list;
+    for (int c = 0; c < 16; c++)
+        if (mask & (1 << c))
+            list += std::format("{}{}", list.empty() ? "" : ",", c);
+    return list.empty() ? "off" : list;
+}
+
 static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                       musevk::VulkanManager &manager,
                       Decoder &decoder,
@@ -461,12 +493,15 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
             else if (d.channels == "right") state.audio_channel_mode = AudioChannelMode::eRight;
             if (d.repeat == "on") state.repeat = !reader_controls.input_is_live;
             else if (d.repeat == "off") state.repeat = false;
+            if (!d.ldg.empty())
+                state.ldg_channels = ldgChannelsFromList(d.ldg);
             std::string fields;
             for (const auto &[name, value] : {std::pair{"aspect", &d.aspect}, std::pair{"overscan", &d.overscan},
                                               std::pair{"audio", &d.audio}, std::pair{"subtitles", &d.subtitle},
                                               std::pair{"second subtitles", &d.subtitle2}, std::pair{"black level", &d.black_level},
                                               std::pair{"CX", &d.cx}, std::pair{"tint", &d.tint},
-                                              std::pair{"channels", &d.channels}, std::pair{"repeat", &d.repeat}})
+                                              std::pair{"channels", &d.channels}, std::pair{"repeat", &d.repeat},
+                                              std::pair{"LD-G channels", &d.ldg}})
                 if (!value->empty())
                     fields += std::format("{}{} {}", fields.empty() ? "" : ", ", name, *value);
             log.info(eApplication, std::format("{}: {}", why, fields));
@@ -504,6 +539,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
             d.channels = state.audio_channel_mode == AudioChannelMode::eLeft ? "left"
                        : state.audio_channel_mode == AudioChannelMode::eRight ? "right" : "stereo";
             d.repeat = state.repeat ? "on" : "off";
+            d.ldg = ldgChannelsList(state.ldg_channels);
             return d;
         };
         // The fields of a that differ from b
@@ -519,10 +555,11 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
             if (a.tint != b.tint) d.tint = a.tint;
             if (a.channels != b.channels) d.channels = a.channels;
             if (a.repeat != b.repeat) d.repeat = a.repeat;
+            if (a.ldg != b.ldg) d.ldg = a.ldg;
             return d;
         };
         DiscSettings start_settings = settings_now();   // the subtitle fields are filled once the tracks exist
-        DiscSettings default_settings{"normal", "0", "default", "", "", "auto", "auto", "0", "stereo", "off"};
+        DiscSettings default_settings{"normal", "0", "default", "", "", "auto", "auto", "0", "stereo", "off", "0"};
 
         OsdOverlay osd;
         FrameBlitter blitter;
@@ -577,6 +614,10 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
         // file and live subtitles.
         std::unique_ptr<SubtitleOverlay> subtitle_primary_overlay;
         std::unique_ptr<SubtitleOverlay> subtitle_secondary_overlay;
+        // The digital sound track's CD+G graphics (SDTV discs)
+        std::unique_ptr<GraphicsOverlay> graphics_overlay;
+        if (!is_muse)
+            graphics_overlay = std::make_unique<GraphicsOverlay>(log, executable_dir, manager);
         std::shared_ptr<std::vector<SubtitleTrack>> subtitle_tracks;
         std::shared_ptr<SubtitleFont> subtitle_font;
         int ocr_track_index = -1;
@@ -763,7 +804,27 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                 throw std::runtime_error(std::format("--signature-write: {}", x.what()));
             }
         }
+        // The tracks decoded besides the one played: the file's, and the EFM
+        // track whenever its graphics are wanted (the reader demodulates it then)
+        const auto wanted_extra_tracks = [&] {
+            std::vector<AudioTrack> tracks = extra_tracks;
+            if (!is_muse && state.ldg_channels && (state.ldg_channels_seen || !state.ldg_probe_done)
+                && audio_track != AudioTrack::eEfm
+                && std::find(tracks.begin(), tracks.end(), AudioTrack::eEfm) == tracks.end())
+                tracks.push_back(AudioTrack::eEfm);
+            return tracks;
+        };
+        std::vector<AudioTrack> demodulated_extra_tracks = extra_tracks; // what the reader was last told
+        const auto update_extra_tracks = [&] {
+            const auto wanted = wanted_extra_tracks();
+            if (wanted != demodulated_extra_tracks && reader_controls.setExtraAudioTracks) {
+                reader_controls.setExtraAudioTracks(wanted);
+                demodulated_extra_tracks = wanted;
+            }
+        };
+        update_extra_tracks();
         auto make_controls = [&](bool redo) {
+            update_extra_tracks();
             return Decoder::DecodeControls{
                     audio_track,
                     state.analog_cx_mode,
@@ -779,10 +840,11 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                     state.position_search != nullptr && !redo,
                     state.temporal_nr,
                     state.edge_directed,
-                    extra_tracks,
+                    wanted_extra_tracks(),
                     signature_writer != nullptr,
                     state.tint_degrees,
                     state.click_repair,
+                    state.ldg_channels,
             };
         };
 
@@ -1078,6 +1140,32 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                 }
             }
 
+            if (state.last_decoded.graphics) {
+                const auto &g = state.last_decoded.graphics;
+                if (state.ldg_channels_seen != g->channels_seen) {
+                    std::string list;
+                    for (int c = 0; c < 16; c++)
+                        if (g->channels_seen & (1 << c))
+                            list += std::format("{}{}", list.empty() ? "" : ", ", c);
+                    log.info(eApplication, std::format("LD-G graphics on the digital sound track, channel{} {}",
+                                                       list.find(',') == std::string::npos ? "" : "s", list));
+                    state.ldg_channels_seen = g->channels_seen;
+                }
+                state.ldg_frame = g;
+                state.last_decoded.graphics.reset();
+            }
+            // A disc without graphics on its digital sound track (or without
+            // the track) does not keep the EFM decoder running for them
+            if (!is_muse && state.ldg_channels && !state.ldg_channels_seen && !state.ldg_probe_done
+                && state.last_decoded.decoded && !state.paused && audio_track != AudioTrack::eEfm) {
+                state.ldg_probe_seconds += seconds_per_iteration;
+                if (state.ldg_probe_seconds >= c_ldg_probe_seconds) {
+                    state.ldg_probe_done = true;
+                    log.info(eApplication, std::format("no graphics on the digital sound track in {:.0f} s: its decoding "
+                                                       "for them stops (changing the LD-G channels looks again)",
+                                                       state.ldg_probe_seconds));
+                }
+            }
             if (cc_track_index >= 0 && state.last_decoded.cc_bytes && subtitle_tracks && !hidden()) {
                 // After a seek the caption memories describe the abandoned
                 // stream position; a forward jump also loses the pop-on load
@@ -1272,6 +1360,8 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
                 command_buffer->begin();
                 if (state.no_signal || !decoder.decodesVideo())
                     blitter.clear(*command_buffer, images); // black, not the last picture (nor the last overlays with --no-video)
+                if (graphics_overlay && state.ldg_channels)
+                    graphics_overlay->render(*command_buffer, images, state);
                 state.last_cursor_string = osd.render(*command_buffer, images, state, decoder, window, text_renderer);
                 browser.poll(); // a web server's listing that has arrived
                 menu_overlay.render(*command_buffer, images, state, menu, text_renderer);
@@ -2040,6 +2130,7 @@ PlayOutcome process_file(Logger &log, const string &executable_dir, PlayerSurfac
             reader_controls.signalPresent = [&reader]() { return reader.signalPresent(); };
             reader_controls.otherTypeDetected = [&reader]() { return reader.otherTypeDetected(); };
         }
+        reader_controls.setExtraAudioTracks = [&reader](const std::vector<AudioTrack> &tracks) { reader.setExtraAudioTracks(tracks); };
         if (reader.efmAdaptiveFilterSize() >= 0) { // RF input: the reader runs an EFM demodulator
             reader_controls.efmFilterSize = [&reader]() { return reader.efmAdaptiveFilterSize(); };
             reader_controls.setEfmFilterSize = [&reader](int size) { reader.setEfmAdaptiveFilterSize(size); };
@@ -2272,6 +2363,7 @@ int main(int argc, char *argv[]) {
     bool aspect_given = false, overscan_given = false, audio_given = false, black_level_given = false, cx_given = false, tint_given = false;
     string audio_channels; // --audio-channels, empty when not given
     bool repeat_given = false;
+    std::string ldg_given; // --ldg: the channel list, or off
     optional<string> subtitles_file;
     optional<string> subtitle_font_path;
     double subtitle_offset_seconds = 0.0;
@@ -2638,6 +2730,15 @@ int main(int argc, char *argv[]) {
                                                 "into FILE, for recognizing the disc on a later play", [&] () -> void {
         signature_write_path = *(it++);
     });
+    options.option("--ldg", "LIST", "The CD+G channels of the digital sound track's graphics (the LD-G subtitles "
+                                    "of some laserdiscs, karaoke lyrics) drawn over the picture: channel numbers "
+                                    "0-15 comma separated, or off; channel 0 alone by default, as a player "
+                                    "shows it.  The menu's Subtitles page toggles the channels a disc uses; "
+                                    "remembered per disc", [&] () -> void {
+        ldg_given = *(it++);
+        if (ldg_given != "off")
+            ldgChannelsFromList(ldg_given); // refuses a bad list
+    });
     options.flag("--cc", "Show the line-21 closed captions of an NTSC disc from the start "
                          "(the CC track is otherwise selected with the [ key)", [&] () -> void {
         cc_show = true;
@@ -2826,6 +2927,7 @@ int main(int argc, char *argv[]) {
             if (tint_given) g.tint = std::format("{:g}", tint_degrees);
             g.channels = audio_channels;
             if (repeat_given) g.repeat = "on";
+            if (!ldg_given.empty()) g.ldg = ldg_given;
             return g;
         };
         const auto decodes_alike = [](InputType a, InputType b) {

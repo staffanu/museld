@@ -10,6 +10,8 @@
 #include "musevk/VulkanManager.h"
 #include "musevk/TimestampQueryPool.h"
 #include "SdtvDecoder.h"
+
+#include "efm/CdGraphics.h"
 #include "FrameReader.h"
 #include "SdtvInputBlock.h"
 #include "SdtvShaders.h"
@@ -815,6 +817,28 @@ bool SdtvDecoder::next(const DecodeControls &controls, DecodedField &out) {
             std::vector<AudioFrame> batch; // this read's audio
             AudioMode mode = MODE_UNKNOWN;
             decodeTrackAudio(track, input_block.get(), controls, batch, mode, out);
+            if (track == AudioTrack::eEfm) {
+                // The graphics screen as the subcode of this read left it,
+                // rendered when it or the channels wanted changed, delayed
+                // with the audio
+                const CdGraphics &screen = m_efm_decoder.subcode().graphicsScreen();
+                std::shared_ptr<const GraphicsFrame> snapshot;
+                const uint16_t seen = screen.channelsSeen();
+                if (controls.ldg_channels && (screen.version() != m_graphics_version
+                                              || controls.ldg_channels != m_graphics_channels || seen != m_graphics_seen)) {
+                    m_graphics_version = screen.version();
+                    m_graphics_channels = controls.ldg_channels;
+                    m_graphics_seen = seen;
+                    snapshot = std::make_shared<GraphicsFrame>(GraphicsFrame{screen.renderRgba(controls.ldg_channels),
+                                                                             screen.version(), controls.ldg_channels, seen});
+                }
+                m_graphics_hold.push_back(std::move(snapshot));
+                while ((int)m_graphics_hold.size() > m_temporal_distance) {
+                    if (m_graphics_hold.front())
+                        out.graphics = std::move(m_graphics_hold.front());
+                    m_graphics_hold.pop_front();
+                }
+            }
             // Any leftovers belong to pending_mode; a mode change (track
             // switch, DTS detection flipping) must not deliver them under the
             // new mode's label and sample rate

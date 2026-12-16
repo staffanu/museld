@@ -178,14 +178,22 @@ TEST_CASE("Tiles name a channel, and only the chosen channels are drawn", "[CdGr
     REQUIRE(g.storedIndexAt(0, 36) == 5);
     REQUIRE(g.tilesByChannel()[0] == 1);
     REQUIRE(g.tilesByChannel()[9] == 1);
-    g.clear();
-    g.setChannels(1 | (1 << 2)); // channels 0 and 2
-    REQUIRE(g.applyPack(onChannel(0, 0).data()));
-    REQUIRE(g.applyPack(onChannel(1, 1).data()));
-    REQUIRE(g.applyPack(onChannel(2, 2).data()));
-    REQUIRE(g.storedIndexAt(0, 0) == 5);
-    REQUIRE(g.storedIndexAt(0, 12) == 0);
-    REQUIRE(g.storedIndexAt(0, 24) == 5);
-    REQUIRE(g.tilesByChannel()[1] == 1); // counted though not drawn
-    REQUIRE(g.packsApplied() == 7); // a skipped tile is still an applied pack
+    // The channels are chosen when the screen is read
+    REQUIRE(g.storedIndexAt(0, 12, 1 | (1 << 2)) == 0); // channel 1's tile not shown
+    REQUIRE(g.storedIndexAt(0, 0, 1 | (1 << 2)) == 5);
+    REQUIRE(g.storedIndexAt(0, 24, 1 | (1 << 2)) == 5);
+    REQUIRE(g.channelsSeen() == (1 | 2 | 4 | (1 << 9)));
+    // Two channels on the same tile: the later one shows when both are on,
+    // the other when it alone is
+    REQUIRE(g.applyPack(onChannel(1, 0).data()));
+    auto p = onChannel(1, 0);
+    p[5] = (uint8_t)((p[5] & 0x30) | 7); // colour1 = 7 on channel 1
+    REQUIRE(g.applyPack(p.data()));
+    REQUIRE(g.storedIndexAt(0, 0) == 7);
+    REQUIRE(g.storedIndexAt(0, 0, 1) == 5);
+    REQUIRE(g.storedIndexAt(0, 0, 2) == 7);
+    // A preset wipes the tiles for every channel
+    REQUIRE(g.applyPack(pack(1, {3, 0}).data()));
+    REQUIRE(g.storedIndexAt(0, 0, 2) == 3);
+    REQUIRE(g.packsApplied() == 7);
 }

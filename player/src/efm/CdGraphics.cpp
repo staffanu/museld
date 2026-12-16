@@ -4,11 +4,21 @@
 #include "CdGraphics.h"
 
 #include <algorithm>
+#include <type_traits>
 
-CdGraphics::CdGraphics() : m_pixels(c_width * c_height, 0) {}
+CdGraphics::CdGraphics() : m_pixels(c_width * c_height, 0), m_base(c_width * c_height, 0) {
+    for (auto &plane : m_plane)
+        plane.assign(c_width * c_height, 0);
+    for (auto &stamp : m_stamp)
+        stamp.assign(c_width * c_height, 0);
+}
 
 void CdGraphics::clear() {
     std::fill(m_pixels.begin(), m_pixels.end(), 0);
+    std::fill(m_base.begin(), m_base.end(), 0);
+    for (auto &stamp : m_stamp)
+        std::fill(stamp.begin(), stamp.end(), 0);
+    m_stamp_counter = 0;
     m_palette.fill({});
     m_transparency.fill(0);
     m_tiles_by_channel.fill(0);
@@ -78,13 +88,16 @@ bool CdGraphics::applyPack(const uint8_t symbols[24]) {
     return true;
 }
 
+// A preset paints the base and wipes the tiles there
 void CdGraphics::memoryPreset(int colour) {
     bool changed = m_border != colour;
     m_border = colour;
-    for (auto &p : m_pixels) {
-        changed |= p != colour;
-        p = (uint8_t)colour;
+    for (size_t i = 0; i < m_pixels.size(); i++) {
+        changed |= m_pixels[i] != colour;
+        m_pixels[i] = m_base[i] = (uint8_t)colour;
     }
+    for (auto &stamp : m_stamp)
+        std::fill(stamp.begin(), stamp.end(), 0);
     if (changed)
         m_version++;
 }
@@ -96,9 +109,11 @@ void CdGraphics::borderPreset(int colour) {
         for (int x = 0; x < c_width; x++) {
             if (y >= c_tile_height && y < c_height - c_tile_height && x >= c_tile_width && x < c_width - c_tile_width)
                 continue;
-            uint8_t &p = m_pixels[y * c_width + x];
-            changed |= p != colour;
-            p = (uint8_t)colour;
+            const int i = y * c_width + x;
+            changed |= m_pixels[i] != colour;
+            m_pixels[i] = m_base[i] = (uint8_t)colour;
+            for (auto &stamp : m_stamp)
+                stamp[i] = 0;
         }
     if (changed)
         m_version++;
@@ -109,16 +124,19 @@ void CdGraphics::tileBlock(const uint8_t data[16], bool exclusive_or) {
     const int row = data[2] & 0x1f, column = data[3] & 0x3f;
     const int channel = tileChannel(data);
     m_tiles_by_channel[channel]++;
-    if (!(m_channels & (1 << channel)))
-        return;
+    const uint32_t stamp = ++m_stamp_counter;
     bool changed = false;
     for (int r = 0; r < c_tile_height; r++) {
-        uint8_t *line = &m_pixels[(row * c_tile_height + r) * c_width + column * c_tile_width];
+        const int at = (row * c_tile_height + r) * c_width + column * c_tile_width;
         for (int c = 0; c < c_tile_width; c++) {
             const int colour = (data[4 + r] & (0x20 >> c)) ? colour1 : colour0;
-            const uint8_t value = exclusive_or ? (uint8_t)(line[c] ^ colour) : (uint8_t)colour;
-            changed |= line[c] != value;
-            line[c] = value;
+            // XOR combines with what every channel has drawn, as on a player
+            // showing them all
+            const uint8_t value = exclusive_or ? (uint8_t)(m_pixels[at + c] ^ colour) : (uint8_t)colour;
+            changed |= m_pixels[at + c] != value;
+            m_pixels[at + c] = value;
+            m_plane[channel][at + c] = value;
+            m_stamp[channel][at + c] = stamp;
         }
     }
     if (changed)
@@ -132,36 +150,48 @@ void CdGraphics::scroll(const uint8_t data[16], bool copy) {
     bool changed = m_h_offset != h_off || m_v_offset != v_off;
     m_h_offset = h_off;
     m_v_offset = v_off;
-    if (h_cmd) { // 1: the picture moves right by a tile, 2: left
-        const int dx = h_cmd == 1 ? c_tile_width : -c_tile_width;
-        std::vector<uint8_t> line(c_width);
-        for (int y = 0; y < c_height; y++) {
-            uint8_t *row = &m_pixels[y * c_width];
-            for (int x = 0; x < c_width; x++) {
-                const int from = x - dx;
-                if (from >= 0 && from < c_width)
-                    line[x] = row[from];
-                else
-                    line[x] = copy ? row[(from + c_width) % c_width] : (uint8_t)colour;
+    // Every plane moves alike; the strip uncovered is base (the fill colour,
+    // or the wrapped-around part) with no tile on it
+    const auto shift = [&](auto &plane, bool values, int fill) {
+        using T = typename std::remove_reference_t<decltype(plane)>::value_type;
+        if (h_cmd) { // 1: the picture moves right by a tile, 2: left
+            const int dx = h_cmd == 1 ? c_tile_width : -c_tile_width;
+            std::vector<T> line(c_width);
+            for (int y = 0; y < c_height; y++) {
+                T *row = &plane[y * c_width];
+                for (int x = 0; x < c_width; x++) {
+                    const int from = x - dx;
+                    if (from >= 0 && from < c_width)
+                        line[x] = row[from];
+                    else
+                        line[x] = copy ? row[(from + c_width) % c_width] : (T)(values ? fill : 0);
+                }
+                std::copy(line.begin(), line.end(), row);
             }
-            std::copy(line.begin(), line.end(), row);
         }
-        changed = true;
-    }
-    if (v_cmd) { // 1: the picture moves down by a tile, 2: up
-        const int dy = v_cmd == 1 ? c_tile_height : -c_tile_height;
-        std::vector<uint8_t> screen(m_pixels.size());
-        for (int y = 0; y < c_height; y++) {
-            const int from = y - dy;
-            uint8_t *row = &screen[y * c_width];
-            if (from >= 0 && from < c_height)
-                std::copy_n(&m_pixels[from * c_width], c_width, row);
-            else if (copy)
-                std::copy_n(&m_pixels[((from + c_height) % c_height) * c_width], c_width, row);
-            else
-                std::fill_n(row, c_width, (uint8_t)colour);
+        if (v_cmd) { // 1: the picture moves down by a tile, 2: up
+            const int dy = v_cmd == 1 ? c_tile_height : -c_tile_height;
+            std::vector<T> screen(plane.size());
+            for (int y = 0; y < c_height; y++) {
+                const int from = y - dy;
+                T *row = &screen[y * c_width];
+                if (from >= 0 && from < c_height)
+                    std::copy_n(&plane[from * c_width], c_width, row);
+                else if (copy)
+                    std::copy_n(&plane[((from + c_height) % c_height) * c_width], c_width, row);
+                else
+                    std::fill_n(row, c_width, (T)(values ? fill : 0));
+            }
+            plane.swap(screen);
         }
-        m_pixels.swap(screen);
+    };
+    if (h_cmd || v_cmd) {
+        shift(m_pixels, true, colour);
+        shift(m_base, true, colour);
+        for (int c = 0; c < 16; c++) {
+            shift(m_plane[c], true, colour);
+            shift(m_stamp[c], false, 0);
+        }
         changed = true;
     }
     if (changed)
@@ -181,21 +211,43 @@ void CdGraphics::loadColours(const uint8_t data[16], int first) {
         m_version++;
 }
 
-int CdGraphics::indexAt(int x, int y) const {
+int CdGraphics::storedIndexAt(int x, int y, uint16_t channels) const {
+    const int i = y * c_width + x;
+    if (channels == 0xffff)
+        return m_pixels[i];
+    uint32_t latest = 0;
+    int value = m_base[i];
+    for (int c = 0; c < 16; c++)
+        if ((channels & (1 << c)) && m_stamp[c][i] > latest) {
+            latest = m_stamp[c][i];
+            value = m_plane[c][i];
+        }
+    return value;
+}
+
+uint16_t CdGraphics::channelsSeen() const {
+    uint16_t seen = 0;
+    for (int c = 0; c < 16; c++)
+        if (m_tiles_by_channel[c])
+            seen |= (uint16_t)(1 << c);
+    return seen;
+}
+
+int CdGraphics::indexAt(int x, int y, uint16_t channels) const {
     // The display offset moves the picture up and to the left; what is
     // uncovered at the right and bottom shows the border colour
     const int sx = x + m_h_offset, sy = y + m_v_offset;
     if (sx >= c_width || sy >= c_height)
         return m_border;
-    return m_pixels[sy * c_width + sx];
+    return storedIndexAt(sx, sy, channels);
 }
 
-std::vector<uint8_t> CdGraphics::renderRgba() const {
+std::vector<uint8_t> CdGraphics::renderRgba(uint16_t channels) const {
     std::vector<uint8_t> out(c_width * c_height * 4);
     uint8_t *p = out.data();
     for (int y = 0; y < c_height; y++)
         for (int x = 0; x < c_width; x++) {
-            const int index = indexAt(x, y);
+            const int index = indexAt(x, y, channels);
             const Rgb c = m_palette[index];
             *p++ = c.r;
             *p++ = c.g;

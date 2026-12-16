@@ -351,6 +351,7 @@ if(BUILD_MUSE)
         subtitles/SubtitleDiscovery.cpp subtitles/SubtitleDiscovery.h
         subtitles/SubtitleFont.cpp subtitles/SubtitleFont.h
         subtitles/SubtitleOverlay.cpp subtitles/SubtitleOverlay.h
+        subtitles/GraphicsOverlay.cpp subtitles/GraphicsOverlay.h
         FrameBlitter.cpp FrameBlitter.h
         DisplayGeometry.cpp DisplayGeometry.h
         FrameExporter.cpp FrameExporter.h

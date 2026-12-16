@@ -145,8 +145,16 @@ Last revised 2026-11-23.
   the first 58,000 packs).  2026-12-16: the two languages turned out to be CD+G channels (tile
   blocks carry one in their colour symbols' upper bits; the disc uses 1 for English and 2 for
   Japanese), chosen with `--graphics-channels` and counted in the summary, and the transparency
-  instruction is a table of 16 levels, not one index: the dumps had been opaque black.  Still
-  open: the player's track, one per channel the disc uses.
+  instruction is a table of 16 levels, not one index: the dumps had been opaque black.  Done
+  the same day: the player draws it as a layer of its own (not a subtitle track: the disc
+  positions its graphics, the channel set is a mask, and CC and LD-G are to be compared side
+  by side), the screen keeping a plane per channel so the mask applies when read; the SDTV
+  decoder delays the rendered screen like the EFM audio, the overlay stretches it over the
+  standard picture, the Subtitles page toggles the channels the disc has used, `--ldg` and
+  the per-disc memory set them, channel 0 alone the default, and a disc without graphics in
+  its first 30 s of EFM stops the extra decoding.  Checked on Insurrection side 1: the
+  English in the letterbox bar, the Japanese over the picture, each on its own channel.  Not
+  done: MUSE discs, the graphics in `--write` files, a channel change on a paused picture.
 - 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines
   of the same lead-in frames that announce the side (not in frames with PF set on line 564,
   which turned out to be transit frames with nothing in them): 128 words in line 564's format
