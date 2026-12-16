@@ -152,7 +152,8 @@ Last revised 2026-11-23.
   decoder delays the rendered screen like the EFM audio, the overlay stretches it over the
   standard picture, the Subtitles page toggles the channels the disc has used, `--ldg` and
   the per-disc memory set them, channel 0 alone the default, and a disc without graphics in
-  its first 30 s of EFM stops the extra decoding.  Checked on Insurrection side 1: the
+  its first 15 s of EFM stops the extra decoding (any graphics pack counts, a tile naming a
+  channel may come a minute later).  Checked on Insurrection side 1: the
   English in the letterbox bar, the Japanese over the picture, each on its own channel.  Not
   done: MUSE discs, the graphics in `--write` files, a channel change on a paused picture.
 - 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines

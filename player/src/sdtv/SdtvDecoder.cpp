@@ -824,13 +824,18 @@ bool SdtvDecoder::next(const DecodeControls &controls, DecodedField &out) {
                 const CdGraphics &screen = m_efm_decoder.subcode().graphicsScreen();
                 std::shared_ptr<const GraphicsFrame> snapshot;
                 const uint16_t seen = screen.channelsSeen();
-                if (controls.ldg_channels && (screen.version() != m_graphics_version
+                // A first pack of any kind makes a frame too, so the player
+                // learns that the track has graphics before a tile names a channel
+                const bool first_packs = screen.packsApplied() && !m_graphics_packs;
+                if (controls.ldg_channels && (screen.version() != m_graphics_version || first_packs
                                               || controls.ldg_channels != m_graphics_channels || seen != m_graphics_seen)) {
                     m_graphics_version = screen.version();
                     m_graphics_channels = controls.ldg_channels;
                     m_graphics_seen = seen;
+                    m_graphics_packs = screen.packsApplied();
                     snapshot = std::make_shared<GraphicsFrame>(GraphicsFrame{screen.renderRgba(controls.ldg_channels),
-                                                                             screen.version(), controls.ldg_channels, seen});
+                                                                             screen.version(), controls.ldg_channels, seen,
+                                                                             screen.packsApplied()});
                 }
                 m_graphics_hold.push_back(std::move(snapshot));
                 while ((int)m_graphics_hold.size() > m_temporal_distance) {

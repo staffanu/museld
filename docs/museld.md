@@ -265,8 +265,9 @@ disc.
 | `--ldg <list>` | The channels drawn, numbers 0 to 15 comma separated, or `off`; channel 0 alone by default, as a player shows it |
 
 Wanting graphics has the EFM track decoded beside the audio played. A disc that shows no
-graphics in its first half minute of EFM stops that until the channels are changed, so a disc
-without a digital track or without graphics costs nothing for long. The decoder keeps the
+graphics packs in its first 15 s of EFM stops that until the channels are changed, so a disc
+without a digital track or without graphics costs little (the packs that set up a cue come
+long before its first tile, so a subtitle disc is known within a second of its programme). The decoder keeps the
 screen in step with the sound it came with; a change of channels takes effect at the next
 frame decoded, not on a paused picture. The graphics are drawn on the screen only: a `--write`
 file does not carry them, and `--export-frame` takes them with `MUSELD_EXPORT_OVERLAYS=1`.

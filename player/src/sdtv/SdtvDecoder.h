@@ -175,6 +175,7 @@ private:
     std::deque<std::shared_ptr<const GraphicsFrame>> m_graphics_hold;
     uint64_t m_graphics_version = 0; // of the last snapshot
     uint16_t m_graphics_channels = 0, m_graphics_seen = 0;
+    int64_t m_graphics_packs = 0;
     // Decodes a track's audio of this read into batch, setting mode
     void decodeTrackAudio(AudioTrack track, const SdtvInputBlock *input_block, const DecodeControls &controls,
                           std::vector<AudioFrame> &batch, AudioMode &mode, DecodedField &out);

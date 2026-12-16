@@ -91,6 +91,7 @@ struct PlayerState {
     // below the text subtitles (GraphicsOverlay)
     uint16_t ldg_channels = 1;
     uint16_t ldg_channels_seen = 0;
+    bool ldg_present = false; // the track has sent graphics packs (a channel is known only once a tile names it)
     std::shared_ptr<const Decoder::GraphicsFrame> ldg_frame;
     // Wanting graphics has the EFM track demodulated and decoded besides the
     // audio played; a disc that shows none in its first half minute of EFM

@@ -364,7 +364,7 @@ static uint16_t ldgChannelsFromList(const std::string &list) {
     return mask;
 }
 
-static constexpr double c_ldg_probe_seconds = 30;
+static constexpr double c_ldg_probe_seconds = 15;
 
 static std::string ldgChannelsList(uint16_t mask) {
     std::string list;
@@ -808,7 +808,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
         // track whenever its graphics are wanted (the reader demodulates it then)
         const auto wanted_extra_tracks = [&] {
             std::vector<AudioTrack> tracks = extra_tracks;
-            if (!is_muse && state.ldg_channels && (state.ldg_channels_seen || !state.ldg_probe_done)
+            if (!is_muse && state.ldg_channels && (state.ldg_present || !state.ldg_probe_done)
                 && audio_track != AudioTrack::eEfm
                 && std::find(tracks.begin(), tracks.end(), AudioTrack::eEfm) == tracks.end())
                 tracks.push_back(AudioTrack::eEfm);
@@ -1142,6 +1142,10 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
 
             if (state.last_decoded.graphics) {
                 const auto &g = state.last_decoded.graphics;
+                if (g->packs_drawn && !state.ldg_present) {
+                    state.ldg_present = true;
+                    log.info(eApplication, "graphics on the digital sound track (LD-G)");
+                }
                 if (state.ldg_channels_seen != g->channels_seen) {
                     std::string list;
                     for (int c = 0; c < 16; c++)
@@ -1156,7 +1160,7 @@ static std::optional<InputProbeResult::Type> runPlayer(Logger &log,
             }
             // A disc without graphics on its digital sound track (or without
             // the track) does not keep the EFM decoder running for them
-            if (!is_muse && state.ldg_channels && !state.ldg_channels_seen && !state.ldg_probe_done
+            if (!is_muse && state.ldg_channels && !state.ldg_present && !state.ldg_probe_done
                 && state.last_decoded.decoded && !state.paused && audio_track != AudioTrack::eEfm) {
                 state.ldg_probe_seconds += seconds_per_iteration;
                 if (state.ldg_probe_seconds >= c_ldg_probe_seconds) {

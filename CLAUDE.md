@@ -674,7 +674,8 @@ screen or the channels change and delays it like the EFM audio (one frame on NTS
 PAL) so it reaches the output with the field whose sound it came with; `GraphicsOverlay`
 stretches it over the standard picture's columns and all its rows; wanting graphics puts the
 EFM track among the extra tracks demodulated (`ReaderControls::setExtraAudioTracks`), which a
-disc showing none in 30 s of EFM turns off again until the channels change.  Not on MUSE, not
+disc showing no graphics pack in 15 s of EFM turns off again until the channels change (any
+pack counts: Insurrection's first tile comes at 73 s, its presets from the first second).  Not on MUSE, not
 in `--write` files.
 
 **MUSE path:**

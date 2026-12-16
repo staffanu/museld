@@ -111,6 +111,7 @@ public:
         uint64_t version;          // the screen's version drawn
         uint16_t channels;         // the channels drawn
         uint16_t channels_seen;    // the channels the disc has used so far, bit n for channel n
+        int64_t packs_drawn;       // graphics packs applied so far: non-zero says the track has graphics
     };
 
     // One audio track's output of a field, for the file writer
