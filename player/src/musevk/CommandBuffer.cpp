@@ -1,10 +1,15 @@
 // Copyright 2023-2026 Staffan Ulfberg
 // This file is licensed under the provisions of the GNU General Public License v3 or later (see gpl-3.0.txt)
 
+#include <cstdint>
 #include <format>
+#include <cstdlib>
+#include <set>
+#include <string>
 #include "CommandBuffer.h"
 #include "VulkanBuffer.h"
 #include "TimestampQueryPool.h"
+#include "GpuTimeline.h"
 
 namespace musevk {
     CommandBuffer::CommandBuffer(vk::CommandPool &command_pool,
@@ -21,10 +26,24 @@ namespace musevk {
         vk::CommandBufferAllocateInfo commandBufferAllocateInfo(m_command_pool, vk::CommandBufferLevel::ePrimary, 1);
         m_command_buffer = m_device.allocateCommandBuffers(commandBufferAllocateInfo)[0];
         m_fence = m_device.createFence(vk::FenceCreateInfo());
+        if (GpuTimeline::enabled() && m_limits.timestampComputeAndGraphics) {
+            vk::QueryPoolCreateInfo query_pool_info;
+            query_pool_info.setQueryCount(2);
+            query_pool_info.setQueryType(vk::QueryType::eTimestamp);
+            m_timeline_query_pool = m_device.createQueryPool(query_pool_info);
+        }
     }
 
     CommandBuffer::~CommandBuffer() {
+        // Never destroy under in-flight work: an unwind between submit() and
+        // wait() would otherwise free the fence and buffer mid-execution.  The
+        // pointer-style waitForFences overload reports errors as result codes
+        // rather than exceptions, and there is nothing to do about them here.
+        if (m_is_running)
+            (void)m_device.waitForFences(1, &m_fence, VK_TRUE, UINT64_MAX);
         m_device.destroy(m_fence);
+        if (m_timeline_query_pool)
+            m_device.destroy(m_timeline_query_pool);
         m_device.freeCommandBuffers(m_command_pool, m_command_buffer);
     }
 
@@ -100,6 +119,13 @@ namespace musevk {
         maybeTimestamp("blit", vk::PipelineStageFlagBits::eTransfer);
     }
 
+    void CommandBuffer::enqueueClearColorImage(vk::Image &image, vk::ImageLayout layout, vk::ClearColorValue color) {
+        assert(m_recording);
+        vk::ImageSubresourceRange range(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
+        m_command_buffer.clearColorImage(image, layout, color, range);
+        maybeTimestamp("clear", vk::PipelineStageFlagBits::eTransfer);
+    }
+
     void CommandBuffer::enqueueFillBuffer(VulkanBuffer &buffer, uint32_t data) {
         assert(m_recording);
         m_command_buffer.fillBuffer(buffer.buffer(), 0, VK_WHOLE_SIZE, data);
@@ -173,6 +199,10 @@ namespace musevk {
         assert(!m_recording);
         m_command_buffer.begin(vk::CommandBufferBeginInfo());
         m_recording = true;
+        if (m_timeline_query_pool) {
+            m_command_buffer.resetQueryPool(m_timeline_query_pool, 0, 2);
+            m_command_buffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, m_timeline_query_pool, 0);
+        }
     }
 
     void CommandBuffer::submit(std::vector<vk::Semaphore> const &wait_semaphores,
@@ -180,6 +210,8 @@ namespace musevk {
                                std::vector<vk::Semaphore> const &signal_semaphores) {
         assert(!m_is_running);
         assert(m_recording);
+        if (m_timeline_query_pool)
+            m_command_buffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, m_timeline_query_pool, 1);
         m_command_buffer.end();
         m_recording = false;
         m_is_running = true;
@@ -193,6 +225,8 @@ namespace musevk {
         auto result = m_queue.submit(submitInfo, m_fence);
         if (result != vk::Result::eSuccess)
             throw std::runtime_error(std::format("queue submit returned with result {}", (uint32_t)result));
+        if (m_timeline_query_pool)
+            m_timeline_submit_ns = GpuTimeline::nowNs();
     }
 
     bool CommandBuffer::isSubmitted() const {
@@ -201,6 +235,7 @@ namespace musevk {
 
     void CommandBuffer::wait() {
         assert(m_is_running);
+        const int64_t wait_ns = m_timeline_query_pool ? GpuTimeline::nowNs() : 0;
         // It returned a result *and* threw because the enhanced overload does
         // both: the result told eSuccess from eTimeout, its two success codes,
         // while anything else -- eErrorDeviceLost and friends -- came back as an
@@ -208,11 +243,42 @@ namespace musevk {
         auto result = m_device.waitForFences(1, &m_fence, VK_TRUE, UINT64_MAX);
         if (result != vk::Result::eSuccess)
             throw std::runtime_error(std::format("waitForFences returned with result {}", (uint32_t)result));
+        if (m_timeline_query_pool) {
+            const int64_t done_ns = GpuTimeline::nowNs();
+            uint64_t ticks[2] = {0, 0};
+            if (m_device.getQueryPoolResults(m_timeline_query_pool, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
+                                             vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait) == vk::Result::eSuccess)
+                GpuTimeline::record(m_timeline_label, m_timeline_submit_ns, wait_ns, done_ns, ticks[0], ticks[1],
+                                    m_limits.timestampPeriod);
+        }
         m_device.resetFences(m_fence);
         m_is_running = false;
         if (!m_memory_ranges_to_invalidate.empty()) {
             m_device.invalidateMappedMemoryRanges({m_memory_ranges_to_invalidate});
             m_memory_ranges_to_invalidate.clear();
         }
+    }
+}
+
+namespace musevk {
+    bool CommandBuffer::passSkipped(const std::string &name) {
+        static const std::set<std::string> skipped = [] {
+            std::set<std::string> names;
+            if (const char *env = getenv("MUSELD_SKIP_PASS")) {
+                std::string list(env);
+                size_t start = 0;
+                while (start <= list.size()) {
+                    const size_t comma = list.find(',', start);
+                    const std::string item = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+                    if (!item.empty())
+                        names.insert(item);
+                    if (comma == std::string::npos)
+                        break;
+                    start = comma + 1;
+                }
+            }
+            return names;
+        }();
+        return !skipped.empty() && skipped.count(name) != 0;
     }
 }

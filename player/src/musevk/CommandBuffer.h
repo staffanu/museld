@@ -4,6 +4,9 @@
 #ifndef MUSECPP_COMMANDBUFFER_H
 #define MUSECPP_COMMANDBUFFER_H
 
+#include <cstdint>
+#include <set>
+#include <string>
 #include <vulkan/vulkan.hpp>
 #include "ComputeShader.h"
 #include "Queue.h"
@@ -54,6 +57,8 @@ namespace musevk {
 
         void enqueueFillBuffer(VulkanBuffer &buffer, uint32_t data);
 
+        void enqueueClearColorImage(vk::Image &image, vk::ImageLayout layout, vk::ClearColorValue color);
+
         void enqueueBufferBarrier(VulkanBuffer &buffer,
                 vk::AccessFlagBits srcAccessMask,
                 vk::AccessFlagBits dstAccessMask,
@@ -65,10 +70,19 @@ namespace musevk {
                             vk::PipelineStageFlagBits srcStageMask,
                             vk::PipelineStageFlagBits dstStageMask);
 
+        // Measurement hook: MUSELD_SKIP_PASS=name,name,... names compute shaders
+        // (their ComputeShader names, e.g. fm_quadrature) that are not dispatched
+        // at all.  Their outputs stay whatever they were, so the picture is
+        // wrong; the point is the chain's time without them, pass by pass, which
+        // MoltenVK's timestamps cannot give (one resolve at the end).
+        static bool passSkipped(const std::string &name);
+
         template<typename T>
         void enqueueComputeShader(const std::shared_ptr<ComputeShader> &compute_shader,
                                   const std::vector<T> &pushConstants,
                                   int descriptor_set_index = 0) {
+            if (passSkipped(compute_shader->name()))
+                return;
             enqueueBarrier(vk::AccessFlagBits::eShaderWrite,
                            vk::AccessFlagBits::eShaderRead,
                            vk::PipelineStageFlagBits::eComputeShader,
@@ -89,6 +103,9 @@ namespace musevk {
         void enqueueResetQueryPool(vk::QueryPool const &pool, unsigned int first_query, unsigned int query_count);
 
         void enqueueWriteTimestamp(vk::PipelineStageFlagBits stage, vk::QueryPool const &pool, unsigned int query);
+
+        // The name this buffer's submissions carry in the GPU timeline (GpuTimeline.h)
+        void setTimelineLabel(std::string label) { m_timeline_label = std::move(label); }
 
         void submit(std::vector<vk::Semaphore> const &wait_semaphores,
                     std::vector<vk::PipelineStageFlags> const &wait_dst_stage_masks,
@@ -113,6 +130,12 @@ namespace musevk {
 
         bool m_recording = false;
         bool m_is_running = false;
+
+        // MUSELD_GPU_TIMELINE: two timestamps (start, end) of every submission and the CPU
+        // times around it, see GpuTimeline.h
+        vk::QueryPool m_timeline_query_pool;
+        std::string m_timeline_label = "-";
+        int64_t m_timeline_submit_ns = 0;
         std::vector<vk::MappedMemoryRange> m_memory_ranges_to_invalidate;
         std::vector<vk::MappedMemoryRange> m_memory_ranges_to_flush;
     };

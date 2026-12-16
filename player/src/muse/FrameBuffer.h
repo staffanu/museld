@@ -17,7 +17,11 @@ class Logger;
 
 class FrameBuffer {
 public:
-    FrameBuffer(Logger &log, int frame_no, std::shared_ptr<musevk::VulkanBuffer> data);
+    FrameBuffer(Logger &log, int frame_no, std::shared_ptr<musevk::VulkanBuffer> data,
+                std::shared_ptr<musevk::VulkanBuffer> raw);
+    // The frame's raw baseband (the equaliser's output, before rescale and
+    // de-emphasis), kept beside the decoded frame for the click detection
+    [[nodiscard]] std::shared_ptr<musevk::VulkanBuffer> const &raw() const { return m_raw; }
 
     static std::pair<float, float> EstimateRescale(float const *data);
 
@@ -62,8 +66,8 @@ public:
     static constexpr int c_vits_pulse_offset = 263 - c_vits_first_sample; // = 49
     static void ExtractVits(float const *data, float *out_line0, float *out_line1);
 
-    void set_frame_no(int frame_no, long input_offset, double input_samples_per_sample);
-    [[nodiscard]] long getInputOffset() const;
+    void set_frame_no(int frame_no, int64_t input_offset, double input_samples_per_sample);
+    [[nodiscard]] int64_t getInputOffset() const;
     [[nodiscard]] double getInputSamplesPerMuseSample() const;
     std::shared_ptr<musevk::VulkanBuffer> &data();
     FieldBufferView &get_field(int parity);
@@ -73,9 +77,10 @@ public:
 
 private:
     int m_frame_no;
-    long m_input_offset;
+    int64_t m_input_offset;
     double m_input_samples_per_sample;
     std::shared_ptr<musevk::VulkanBuffer> m_data;
+    std::shared_ptr<musevk::VulkanBuffer> m_raw;
     std::vector<FieldBufferView> m_fields;
     std::shared_ptr<DiscCode> m_disc_code;
 };

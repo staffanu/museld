@@ -1,25 +1,41 @@
 // Copyright 2023-2026 Staffan Ulfberg
 // This file is licensed under the provisions of the GNU General Public License v3 or later (see gpl-3.0.txt)
 
+#include <cstdint>
 #include <algorithm>
 #include <limits>
 #include <set>
-#define GLFW_INCLUDE_VULKAN
-#include <GLFW/glfw3.h>
+#include <SDL3/SDL.h>
+#ifdef __APPLE__
+#  include <SDL3/SDL_metal.h>
+#else
+#  include <SDL3/SDL_vulkan.h>
+#endif
 #include <vulkan/vulkan.hpp>
 #include <format>
 #include "VulkanManager.h"
 #include "VulkanBuffer.h"
-#include "ComputeShader.h"
 
 using namespace std;
 
 namespace musevk {
     VulkanManager::VulkanManager(Logger &log)
     : m_log(log),
-      m_graphics_and_compute_queue(nullptr) {}
+      m_window(nullptr),
+      m_no_sync(false),
+      m_graphics_and_compute_queue(nullptr),
+      m_present_queue(nullptr) {}
 
-    void VulkanManager::initVulkan(GLFWwindow *window, bool no_sync) {
+    VulkanManager::~VulkanManager() {
+        // Backstop for the exception path; must not throw while unwinding.
+        try {
+            cleanup();
+        } catch (const std::exception &x) {
+            m_log.error(eVideo, x.what());
+        }
+    }
+
+    void VulkanManager::initVulkan(SDL_Window *window, bool no_sync) {
         m_window = window;
         m_no_sync = no_sync;
         createInstance();
@@ -31,18 +47,55 @@ namespace musevk {
     }
 
     void VulkanManager::cleanup() {
-        m_logical_device.waitIdle();
-        cleanupSwapChain();
-        delete m_graphics_and_compute_queue;
-        if (m_present_queue != m_graphics_and_compute_queue)
-            delete m_present_queue;
-        m_logical_device.destroy();
+        if (!m_instance)
+            return; // never initialized, or already cleaned up
+        if (m_logical_device) {
+            m_logical_device.waitIdle();
+            // Everything created on the device must be gone by now.  Memory
+            // still sub-allocated means an object outlived the teardown
+            // order (a reader, decoder or player object owned above this
+            // call): report it here, where it is caused, rather than let the
+            // allocator's destructor assert later or the wrappers free memory
+            // from a device that no longer exists.
+            if (const size_t live = m_memory_allocator ? m_memory_allocator->liveAllocations() : 0)
+                m_log.error(eVideo, std::format("VulkanManager::cleanup: {} memory allocations still live at device "
+                                                "teardown -- an object created on the device outlives it", live));
+            cleanupSwapChain();
+            delete m_graphics_and_compute_queue;
+            if (m_present_queue != m_graphics_and_compute_queue)
+                delete m_present_queue;
+            m_graphics_and_compute_queue = nullptr;
+            m_present_queue = nullptr;
+            m_logical_device.destroy();
+            m_logical_device = nullptr;
+            // The allocator's blocks belong to the device: with it gone
+            // nothing can be freed, so the record goes too (its destructor
+            // asserts on leaks, which the message above already named)
+            m_memory_allocator.reset();
+        }
         m_instance.destroy(m_surface);
+        m_surface = nullptr;
+#ifdef __APPLE__
+        if (m_metal_view) {
+            SDL_Metal_DestroyView(m_metal_view);
+            m_metal_view = nullptr;
+        }
+#endif
         if (enableValidationLayers) {
             vk::detail::DispatchLoaderDynamic dynamic_loader(m_instance, vkGetInstanceProcAddr);
             m_instance.destroyDebugUtilsMessengerEXT(m_debug_messenger, nullptr, dynamic_loader);
         }
         m_instance.destroy();
+        m_instance = nullptr;
+    }
+
+    bool VulkanManager::deviceAlive(const char *who) {
+        if (m_logical_device)
+            return true;
+        if (!m_device_gone_reported.exchange(true))
+            m_log.error(eVideo, std::format("{}: the Vulkan device is already destroyed; an object created on it "
+                                            "outlives VulkanManager::cleanup() and leaks", who));
+        return false;
     }
 
     void VulkanManager::cleanupSwapChain() {
@@ -121,10 +174,22 @@ namespace musevk {
         vk::ApplicationInfo appInfo("Muse Decoder", VK_MAKE_VERSION(1, 0, 0), "No Engine", VK_MAKE_VERSION(1, 0, 0), VK_API_VERSION_1_2);
         vk::InstanceCreateInfo createInfo(c_instance_create_flags, &appInfo);
 
-        uint32_t glfwExtensionCount = 0;
-        const char **glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+        // The surface extensions for this window system
+#ifdef __APPLE__
+        // Apple platforms do not go through SDL_Vulkan, which would dlopen a
+        // Vulkan library: the surface is made from the window's Metal layer
+        // (createSurface).  tvOS has no library to load -- MoltenVK is linked
+        // into the app -- and this way macOS works the same.
+        vector<const char *> extensions{VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_METAL_SURFACE_EXTENSION_NAME};
+#else
+        // VK_KHR_surface plus the platform's: xcb/wayland or win32
+        Uint32 sdl_extension_count = 0;
+        const char *const *sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_extension_count);
+        if (sdl_extensions == nullptr)
+            throw runtime_error(std::format("SDL_Vulkan_GetInstanceExtensions: {}", SDL_GetError()));
 
-        vector<const char *> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
+        vector<const char *> extensions(sdl_extensions, sdl_extensions + sdl_extension_count);
+#endif
         extensions.insert(extensions.cend(), c_instance_extensions.cbegin(), c_instance_extensions.cend());
 
         auto debugUtilsMessengerCreateInfo = createDebugMessengerCreateInfo();
@@ -184,12 +249,23 @@ namespace musevk {
     }
 
     void VulkanManager::createSurface() {
+#ifdef __APPLE__
+        // VK_EXT_metal_surface on the window's CAMetalLayer (see createInstance)
+        m_metal_view = SDL_Metal_CreateView(m_window);
+        if (m_metal_view == nullptr)
+            throw runtime_error(std::format("SDL_Metal_CreateView: {}", SDL_GetError()));
+        auto *layer = static_cast<const CAMetalLayer *>(SDL_Metal_GetLayer(m_metal_view));
+        if (layer == nullptr)
+            throw runtime_error("SDL_Metal_GetLayer returned no layer");
+        vk::MetalSurfaceCreateInfoEXT create_info({}, layer);
+        vk::detail::DispatchLoaderDynamic dynamic_loader(m_instance, vkGetInstanceProcAddr);
+        m_surface = m_instance.createMetalSurfaceEXT(create_info, nullptr, dynamic_loader);
+#else
         VkSurfaceKHR surface;
-        auto result = glfwCreateWindowSurface(m_instance, m_window, nullptr, &surface);
-        if (result != VK_SUCCESS) {
-            throw runtime_error("failed to create window surface!");
-        }
+        if (!SDL_Vulkan_CreateSurface(m_window, static_cast<VkInstance>(m_instance), nullptr, &surface))
+            throw runtime_error(std::format("failed to create window surface: {}", SDL_GetError()));
         m_surface = vk::SurfaceKHR(surface);
+#endif
     }
 
     void VulkanManager::pickPhysicalDevice() {
@@ -205,7 +281,6 @@ namespace musevk {
                 m_queue_families = queue_families.value();
                 m_physical_device_properties = properties;
                 m_log.info(eVideo, std::format("Picked device {}", string(properties.deviceName)));
-                ComputeShader::setMaxWorkgroupInvocations(properties.limits.maxComputeWorkGroupInvocations);
                 break;
             }
         }
@@ -394,7 +469,7 @@ namespace musevk {
             return capabilities.currentExtent;
         } else {
             int width, height;
-            glfwGetFramebufferSize(m_window, &width, &height);
+            SDL_GetWindowSizeInPixels(m_window, &width, &height);
 
             vk::Extent2D actualExtent = {
                     static_cast<uint32_t>(width),

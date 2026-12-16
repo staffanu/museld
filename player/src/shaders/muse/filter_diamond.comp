@@ -7,30 +7,60 @@
 // maintain their original values.  If phase == 0, then the top left
 // pixel is filled in.  If phase == 1 the top left pixel is part of the
 // input lattice, so pixels with x + y being odd are filled in.
+//
+// The interpolation kernel is the ideal quincunx interpolator,
+// h(m, n) = sinc((m + n) / 2) sinc((m - n) / 2) / 2, whose passband is the
+// diamond the lattice can carry, cut to 7 lines by 13 pixels with a
+// separable Kaiser window (beta 3) and normalised so that the taps on
+// known points sum to one.  Only those taps exist (at odd Manhattan
+// distance from the centre: 46 of the 91), since a missing point is
+// computed from the known ones alone.  Its response along the horizontal
+// axis is 1.0 at 0.25, 0.96 at 0.30 and 0.78 at 0.35 cycles per pixel,
+// where the 7x7 kernel of Vetterli, Kovacevic and LeGall (Signal
+// Processing: Image Communication 2 (1990) 349-363) it replaced (2026-11-20)
+// had 0.78, 0.60 and 0.40: a half-band interpolator turns what it does not
+// pass into the stripes' quincunx alias, the beaded texture on fine detail
+// that the smaller kernel left on the Sony test disc's wedges (2.2 against
+// 0.06 grey levels on the sweep's fine end), while the resolution limit
+// itself is the encoder's.  Measured 301 against 161 us per still-path
+// field on an M2, 1.0 ms per frame of the decoder's 16 on the Apple TV's
+// A10X, which plays at the same rate.  The taps are literals; the four-way
+// edge reflection is only done on the border.
+//
+//  -0.000629     .     -0.006550     .      0.014445     .      0.009211     .      0.014445     .     -0.006550     .     -0.000629
+//      .      0.003963     .      0.032534     .     -0.072104     .     -0.072104     .      0.032534     .      0.003963     .    
+//  -0.002064     .     -0.012998     .     -0.102378     .      0.352523     .     -0.102378     .     -0.012998     .     -0.002064
+//      .      0.006019     .      0.032681     .      0.391126    [.]     0.391126     .      0.032681     .      0.006019     .    
+//  -0.002064     .     -0.012998     .     -0.102378     .      0.352523     .     -0.102378     .     -0.012998     .     -0.002064
+//      .      0.003963     .      0.032534     .     -0.072104     .     -0.072104     .      0.032534     .      0.003963     .    
+//  -0.000629     .     -0.006550     .      0.014445     .      0.009211     .      0.014445     .     -0.006550     .     -0.000629
 
 #include "muse.h"
 
 layout(push_constant) uniform PushConstants {
-    int filter_height;
-    int filter_width;
     int frame_buffer_height;
     int frame_buffer_width;
     int phase;
 };
 
-layout(set = 0, binding = 0) buffer readonly filter_input {
-    float16_t diamond_filter[];
-};
-
-layout(set = 0, binding = 1) buffer framebuffer_inout {
+layout(set = 0, binding = 0) buffer framebuffer_inout {
     float16_t frame_buffer[];
 };
 
-#define MAX_FILTER_SIZE 64 // same as workgroup size
-shared float16_t shared_filter[MAX_FILTER_SIZE];
+#define N 46
+const int k_dy[N] = int[](-3,-3,-3,-3,-3,-3,-3,-2,-2,-2,-2,-2,-2,-1,-1,-1,-1,-1,-1,-1,0,0,0,0,0,0,1,1,1,1,1,1,1,2,2,2,2,2,2,3,3,3,3,3,3,3);
+const int k_dx[N] = int[](-6,-4,-2,0,2,4,6,-5,-3,-1,1,3,5,-6,-4,-2,0,2,4,6,-5,-3,-1,1,3,5,-6,-4,-2,0,2,4,6,-5,-3,-1,1,3,5,-6,-4,-2,0,2,4,6);
+const float16_t k_w[N] = float16_t[](
+    -0.000629hf, -0.006550hf, 0.014445hf, 0.009211hf, 0.014445hf, -0.006550hf, -0.000629hf,
+    0.003963hf, 0.032534hf, -0.072104hf, -0.072104hf, 0.032534hf, 0.003963hf, -0.002064hf,
+    -0.012998hf, -0.102378hf, 0.352523hf, -0.102378hf, -0.012998hf, -0.002064hf, 0.006019hf,
+    0.032681hf, 0.391126hf, 0.391126hf, 0.032681hf, 0.006019hf, -0.002064hf, -0.012998hf,
+    -0.102378hf, 0.352523hf, -0.102378hf, -0.012998hf, -0.002064hf, 0.003963hf, 0.032534hf,
+    -0.072104hf, -0.072104hf, 0.032534hf, 0.003963hf, -0.000629hf, -0.006550hf, 0.014445hf,
+    0.009211hf, 0.014445hf, -0.006550hf, -0.000629hf);
 
 // reflect reading coordinates at the edges
-float16_t read_framebuffer(int y, int x) {
+float16_t read_reflected(int y, int x) {
     if (x < 0)
         x = -x;
     if (x >= frame_buffer_width)
@@ -43,47 +73,22 @@ float16_t read_framebuffer(int y, int x) {
 }
 
 void main() {
-    // This converts the local index to a one-dimensional index
-    uint local_ix = gl_LocalInvocationID.x + gl_WorkGroupSize.x * gl_LocalInvocationID.y;
-    if (local_ix < filter_width * filter_height) {
-        shared_filter[local_ix] = diamond_filter[local_ix];
-    }
-
-    barrier();
-
     int row = int(gl_GlobalInvocationID.y);
-    int invocation_x = int(gl_GlobalInvocationID.x);
-    int col = (phase + row) % 2 + invocation_x * 2;
+    int col = ((phase + row) & 1) + int(gl_GlobalInvocationID.x) * 2;
 
     if (row >= frame_buffer_height || col >= frame_buffer_width)
         return;
 
-    int H = filter_height / 2;
-    int W = filter_width / 2;
-
-    int i_start_odd = -(H + 1) / 2 * 2 - 1;
-    int i_start_even = -H / 2 * 2;
-    int j_start_odd = -((W + 1) / 2 * 2 - 1);
-    int j_start_even = -W / 2 * 2;
-
     float16_t s = 0.hf;
-
-    // First loop over odd values of i; splitting this into two loops makes the boundaries
-    // of the inner loop simpler.
-    for (int i = i_start_odd; i <= H; i += 2) {
-        for (int j = j_start_even; j <= W; j += 2) {
-            s += read_framebuffer(row + i, col + j) *
-                shared_filter[(i + H) * filter_width + j + W];
-        }
+    if (row >= 3 && row < frame_buffer_height - 3 && col >= 6 && col < frame_buffer_width - 6) {
+        const int w = frame_buffer_width;
+        const int c = row * w + col;
+        for (int t = 0; t < N; t++)
+            s += k_w[t] * frame_buffer[c + k_dy[t] * w + k_dx[t]];
+    } else {
+        for (int t = 0; t < N; t++)
+            s += k_w[t] * read_reflected(row + k_dy[t], col + k_dx[t]);
     }
 
-    // Then cover the even values of i
-    for (int i = i_start_even; i <= H; i += 2) {
-        for (int j = j_start_odd; j <= W; j += 2) {
-            s += read_framebuffer(row + i, col + j) *
-                shared_filter[(i + H) * filter_width + j + W];
-        }
-    }
-
-    frame_buffer[row * frame_buffer_width + col] = clamp(s * 2.hf, 0.hf, 255.hf);
+    frame_buffer[row * frame_buffer_width + col] = clamp(s, 0.hf, 255.hf);
 }

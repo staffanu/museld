@@ -6,25 +6,27 @@ option on Linux — see the [README](../README.md).
 
 ## What is published
 
-Six packages, three per platform, all built from the same commit:
+Four packages, two per platform, all built from the same commit:
 
 | Package | Zipped | Contents |
 |---|---|---|
 | `museld-windows-x86_64.zip` | ~7 MB | `museld.exe`, `ac3rf-efm-decode.exe` |
-| `museld-windows-x86_64-video-export.zip` | ~57 MB | the same, plus FFmpeg for `--write` |
-| `ac3rf-efm-decode-windows-x86_64.zip` | ~2 MB | `ac3rf-efm-decode.exe` alone |
+| `museld-windows-x86_64-full.zip` | ~69 MB | the same, plus FFmpeg for `--write` and ONNX Runtime for `--ocr` |
 | `museld-macos-universal.zip` | ~10 MB | `museld`, `ac3rf-efm-decode` |
-| `museld-macos-universal-video-export.zip` | ~42 MB | the same, plus FFmpeg for `--write` |
-| `ac3rf-efm-decode-macos-universal.zip` | ~1 MB | `ac3rf-efm-decode` alone |
+| `museld-macos-universal-full.zip` | ~55 MB | the same, plus FFmpeg for `--write` and ONNX Runtime for `--ocr` |
 
 Each is self-contained: it carries the libraries the programs need, so nothing has to be
 installed first. Only the graphics driver comes from the system.
 
-The video export split exists because FFmpeg dominates the size — on Windows it is 92 of
-the 100 DLLs museld would otherwise need, all to encode H.264 and AAC. `ac3rf-efm-decode`
-links neither FFmpeg, Vulkan nor GLFW, so it also gets a package of its own, which is what
-most people who only want the audio decoded need. Using `--write` in a build without
-FFmpeg fails with "FFMPEG is not available".
+The minimal/full split exists because FFmpeg and ONNX Runtime dominate the size — FFmpeg
+alone is 92 of the 100 DLLs the Windows museld would otherwise need, all to encode H.264
+and AAC. The minimal build turns both off (`-DUSE_LIBAV=OFF -DUSE_OCR=OFF`). Up to v0.4.2
+`ac3rf-efm-decode` also had a package of its own, a couple of megabytes; it was dropped
+because the minimal package is small enough to carry both, and someone with only the
+decoder CLI cannot run `museld --probe`, the first thing to ask for when a capture does
+not decode. Using `--write`
+in a minimal build fails with "FFMPEG is not available", and `--ocr` with "requires a
+build with -DUSE_OCR=ON".
 
 The macOS packages are universal and run natively on both Apple Silicon and Intel. They
 need macOS 15 or newer, which is what the Homebrew libraries they are built against
@@ -62,10 +64,11 @@ packaging/*/README-*.txt               the README that goes inside each package
 
 ## Making a release
 
-Push a tag beginning with `v`:
+Push an annotated tag beginning with `v`; the annotation's subject and body become the
+text on the release page:
 
 ```bash
-git tag v0.1.0
+git tag -a v0.1.0    # write the release notes as the tag message
 git push origin v0.1.0
 ```
 
@@ -127,12 +130,14 @@ library:
 * On macOS there is no PATH to strip — a Mach-O file names the exact path of everything it
   loads — so the check reads those names back with `otool -L` and fails if any still
   points into Homebrew. Merged packages are also checked with `lipo -archs` for both
-  slices.
+  slices — except under `lib/`, where a dylib only one architecture's dependency
+  closure references is carried thin.
 * Both then run `ac3rf-efm-decode --version` and `museld --help`, which returns before any
   Vulkan device is needed and so works on a runner without a GPU.
 
 What this does not prove is that museld actually renders anything: no CI runner has a
-usable GPU. Both Windows and macOS museld builds remain experimental for that reason.
+usable GPU — that has to be checked by hand. The Windows build has been exercised that way
+against real captures; the macOS museld build remains experimental for want of it.
 
 ## Code signing
 

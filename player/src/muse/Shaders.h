@@ -36,14 +36,12 @@ public:
                                            std::shared_ptr <musevk::VulkanBuffer> const &video_input,
                                            std::shared_ptr <musevk::VulkanBuffer> const &dropout_input,
                                            std::shared_ptr <musevk::VulkanBuffer> const &buffer,
-                                           const std::pair<float, float> &rescale,
-                                           bool enable_non_linear, DropoutMode dropout_mode);
+                                           const std::pair<float, float> &rescale, DropoutMode dropout_mode);
 
     // Adaptive equaliser FIR + float→fp16 input adapter.  Reads float video_input,
-    // writes fp16 into the internal equalised buffer (accessible via
-    // getEqualizedInputBuffer()).  Must be called before
-    // applyRescaleAndDeemphasisAndGamma, which takes getEqualizedInputBuffer() as
-    // its video_input.
+    // writes fp16 into `output` (the frame's raw buffer, which the click
+    // detection reads later).  Must be called before
+    // applyRescaleAndDeemphasisAndGamma, which takes that buffer as its video_input.
     //
     // When active is false the shader runs with a 1-tap identity filter — just a
     // float→fp16 conversion with no convolution work — so this method is always
@@ -52,11 +50,24 @@ public:
     static constexpr int c_equalizer_num_taps = 33;
     void applyEqualizer(musevk::CommandBuffer &sq,
                         std::shared_ptr<musevk::VulkanBuffer> const &video_input,
+                        std::shared_ptr<musevk::VulkanBuffer> const &output,
                         std::array<float, c_equalizer_num_taps> const &taps,
                         bool active);
-    [[nodiscard]] std::shared_ptr<musevk::VulkanBuffer> getEqualizedInputBuffer() const;
 
     void decodeIntraField(musevk::CommandBuffer &sq, FieldBufferView &field);
+    // Replaces the clicks of `frame` (see repair_clicks.comp) from its same-phase
+    // neighbours, the frames read two before and two after it
+    // Replaces the clicks of `frame` (see repair_clicks_find.comp) found on the
+    // raw basebands of it and its same-phase neighbours, the frames read two
+    // before and two after it, from their frame buffers
+    void repairClicks(musevk::CommandBuffer &sq,
+                      std::shared_ptr<musevk::VulkanBuffer> const &raw,
+                      std::shared_ptr<musevk::VulkanBuffer> const &next_raw,
+                      std::shared_ptr<musevk::VulkanBuffer> const &prev_raw,
+                      std::shared_ptr<musevk::VulkanBuffer> const &frame,
+                      std::shared_ptr<musevk::VulkanBuffer> const &next_frame,
+                      std::shared_ptr<musevk::VulkanBuffer> const &prev_frame,
+                      std::pair<float, float> const &rescale);
 
     bool decodeInterFrameAndDetectMotion(musevk::CommandBuffer &sq,
                                          const std::vector<std::reference_wrapper<FieldBufferView>> &fields,
@@ -81,6 +92,15 @@ private:
     void filterImageDiamond(musevk::CommandBuffer &sq, int descriptor_set_index,
                             int phase, std::shared_ptr<musevk::VulkanBuffer> const &buffer);
 
+    // The pair of fields whose 4:3 conversion the inter-frame luma buffer's
+    // rows of one parity hold from the previous call (see
+    // decodeInterFrameAndDetectMotion): the next call's second pair is the
+    // previous call's first, so it is not made again
+    struct ConvertedPair {
+        int frame_a = -1, frame_b = -1, parity = -1, phase = -1;
+        bool operator==(const ConvertedPair &) const = default;
+    };
+    ConvertedPair m_inter_frame_pair;
     void makeFieldFromConsecutiveFrames(musevk::CommandBuffer &sq,
                                         int copy_y_descriptor_set_first_index,
                                         int convert_sample_rate_descriptor_set_index,
@@ -94,8 +114,12 @@ private:
     std::shared_ptr<musevk::ComputeShader> m_apply_equalizer_algo;
     std::shared_ptr<musevk::ComputeShader> m_apply_rescale_and_non_linear_algo;
     std::shared_ptr<musevk::ComputeShader> m_apply_dropout_compensation_algo;
+    std::shared_ptr<musevk::ComputeShader> m_repair_clicks_find_algo;
+    std::shared_ptr<musevk::ComputeShader> m_repair_clicks_apply_algo;
+    std::shared_ptr<musevk::VulkanBuffer> m_click_flags_buffer; // MUSE_TOTAL_HEIGHT × MUSE_TOTAL_WIDTH × u8
     std::shared_ptr<musevk::ComputeShader> m_apply_deemphasis_and_gamma_algo;
     std::shared_ptr<musevk::ComputeShader> m_copy_y_for_interpolation_algo;
+    std::shared_ptr<musevk::ComputeShader> m_resample_field_chroma_h_algo;
     std::shared_ptr<musevk::ComputeShader> m_diamond_algo;
     std::shared_ptr<musevk::ComputeShader> m_convert_sample_rate_algo;
     std::shared_ptr<musevk::ComputeShader> m_decode_c_algo;
@@ -107,7 +131,6 @@ private:
     // adaptive equaliser: small host-writable buffer for taps (updated each frame),
     // and a full-frame device buffer for the EQ output
     std::shared_ptr<musevk::VulkanBuffer> m_equalizer_taps_buffer;     // c_equalizer_num_taps × float
-    std::shared_ptr<musevk::VulkanBuffer> m_equalized_input_buffer;    // MUSE_TOTAL_HEIGHT × MUSE_TOTAL_WIDTH × fp16
 
     // temporary data used for the output of non-linear processing to the de-emphasis filter
     std::shared_ptr<musevk::VulkanBuffer> m_non_linear_processed_buffer; // MUSE_TOTAL_HEIGHT * MUSE_TOTAL_WIDTH
@@ -119,6 +142,9 @@ private:
     std::shared_ptr<musevk::VulkanBuffer> m_field_Y_buffer; // MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH * 3
     std::shared_ptr<musevk::VulkanBuffer> m_field_r_buffer; // MUSE_BUF_HEIGHT / 2 * MUSE_BUF_Y_WIDTH / 2
     std::shared_ptr<musevk::VulkanBuffer> m_field_b_buffer; // MUSE_BUF_HEIGHT / 2 * MUSE_BUF_Y_WIDTH / 2
+    // The field chroma interpolated horizontally to the output grid (resample_field_chroma_h.comp)
+    std::shared_ptr<musevk::VulkanBuffer> m_field_r_h_buffer; // MUSE_BUF_HEIGHT / 2 * MUSE_Y_BUF_WIDTH * 3
+    std::shared_ptr<musevk::VulkanBuffer> m_field_b_h_buffer;
 
     // output from inter-frame interpolation
     std::shared_ptr<musevk::VulkanBuffer> m_inter_frame_Y_buffer; // MUSE_BUF_HEIGHT * 2, MUSE_Y_BUF_WIDTH * 3
@@ -127,7 +153,7 @@ private:
 
     int m_current_movement_buffer_index;
     std::vector<std::shared_ptr<musevk::VulkanBuffer>> m_movement_buffers; // MUSE_BUF_HEIGHT * 2, MUSE_Y_BUF_WIDTH * 3
-    std::shared_ptr<musevk::VulkanBuffer> m_movement_edge_buffer; // MUSE_BUF_HEIGHT * MUSE_BUF_Y_WIDTH
+    std::shared_ptr<musevk::VulkanBuffer> m_movement_diff1_buffer; // MUSE_BUF_HEIGHT * MUSE_BUF_Y_WIDTH, the one-frame difference between the detector passes
     std::shared_ptr<musevk::VulkanBuffer> m_movement_coring_buffer; // MUSE_BUF_HEIGHT * MUSE_BUF_Y_WIDTH
     std::shared_ptr<musevk::VulkanBuffer> m_movement_enlarged_buffer; // MUSE_BUF_HEIGHT * MUSE_BUF_Y_WIDTH
 
@@ -141,8 +167,8 @@ private:
     std::shared_ptr<musevk::VulkanBuffer> m_audio_data;
 
     // filter definitions
-    std::shared_ptr<musevk::VulkanBuffer> m_diamond_filter_buffer;
     std::shared_ptr<musevk::VulkanBuffer> m_filter_2_to_3_buffer;
+    std::shared_ptr<musevk::VulkanBuffer> m_filter_4_to_3_video_buffer;
     std::shared_ptr<musevk::VulkanBuffer> m_filter_4_to_3_buffer;
 };
 

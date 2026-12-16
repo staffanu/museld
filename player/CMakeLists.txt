@@ -3,6 +3,22 @@ project(museld LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# The Apple TV build (CMakePresets.json, docs/tvos-port.md): Xcode generator,
+# everything built in or linked statically, museld as an app bundle.
+if(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
+    set(MUSELD_TVOS ON)
+    # miniaudio's AVAudioSession code is Objective-C (AudioPlayback.cpp)
+    enable_language(OBJCXX)
+else()
+    set(MUSELD_TVOS OFF)
+endif()
+
+# The threading library is linked explicitly. On glibc/Linux libpthread symbols
+# are pulled in transitively, but FreeBSD (and a strict linker generally) needs
+# an explicit -lpthread, so link Threads::Threads into the targets that use it.
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+
 # Building for the CPU doing the build is right for local use, but a binary that
 # is distributed has to target a baseline the audience actually has: set this to
 # e.g. x86-64-v3 (AVX2, Haswell/Zen and later), which still enables the AVX filter
@@ -30,15 +46,12 @@ endif()
 add_compile_definitions(_FILE_OFFSET_BITS=64)
 
 option(BUILD_AC3RF_DECODE "Build the ac3rf-efm-decode CLI executable"                           ON)
-option(BUILD_MUSE         "Build the MUSE/NTSC decoder (needs Vulkan/GLFW)"                     ON)
-option(BUILD_PYTHON       "Build the nanobind Python bindings"                                  ON)
+option(BUILD_MUSE         "Build the MUSE/NTSC decoder (needs Vulkan/SDL3)"                     ON)
 option(USE_LIBAV          "Use FFmpeg for video file output (--write), if a new enough one is found" ON)
+option(USE_OCR            "Build the subtitle OCR support (needs ONNX Runtime)"                  ON)
 
 add_subdirectory(src)
 if(BUILD_TESTING)
     enable_testing()
     add_subdirectory(tests)
-endif()
-if(BUILD_PYTHON)
-    add_subdirectory(python)
 endif()

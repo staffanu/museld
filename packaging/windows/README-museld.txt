@@ -19,18 +19,21 @@ Keep the files together — museld.exe looks for shaders\ and fonts\ next to
 itself and will not start if they are missing. Unpack the whole folder
 somewhere and run the programs from a terminal (cmd.exe or PowerShell).
 
-Video file output
------------------
+Minimal and full downloads
+--------------------------
 
-museld can write what it decodes to a video file with --write, which needs
-FFmpeg. That is what the two downloads differ in:
+museld can write what it decodes to a video file with --write (needs FFmpeg)
+and OCR burned-in subtitles with --ocr (needs ONNX Runtime). That is what the
+two downloads differ in:
 
-    museld-windows-x86_64.zip               --write is not available
-    museld-windows-x86_64-video-export.zip  --write works (bundles FFmpeg)
+    museld-windows-x86_64.zip       --write and --ocr are not available
+    museld-windows-x86_64-full.zip  everything works (bundles FFmpeg and
+                                    ONNX Runtime)
 
-Everything else is identical. The FFmpeg libraries are most of the size of the
-larger download, so take the small one unless you want to write video files.
-Using --write in the small build fails with "FFMPEG is not available".
+Everything else is identical. Those libraries are most of the size of the
+larger download, so take the small one unless you want the features. Using
+--write in the small build fails with "FFMPEG is not available", and --ocr
+with "requires a build with -DUSE_OCR=ON".
 
 Requirements
 ------------
@@ -38,13 +41,11 @@ Requirements
 museld.exe needs a GPU with Vulkan support and up-to-date graphics drivers.
 ac3rf-efm-decode.exe has no special requirements.
 
-Status: the Windows build of museld.exe still counts as EXPERIMENTAL, but it is
-no longer untested: it decodes real MUSE captures correctly, with picture and
-subtitles matching the Linux build. That testing is thin — a small number of
-machines, mostly single frames rather than long playback — so problems are still
-likely away from the paths that have been tried. Please report them at
-https://github.com/staffanu/museld/issues. The ac3rf-efm-decode.exe decoder is
-in better shape.
+Status: the Windows build of museld.exe decodes real MUSE captures correctly,
+with picture and subtitles matching the Linux build. The testing behind that is
+still thin — a small number of machines, mostly single frames rather than long
+playback — so problems are possible away from the paths that have been tried.
+Please report them at https://github.com/staffanu/museld/issues.
 
 Sustained playback needs the disk to keep up: at the default 62.5 MHz a MUSE RF
 capture is about 125 MB/s, and a drive slower than that will starve the decoder

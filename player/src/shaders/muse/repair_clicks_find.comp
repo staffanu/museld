@@ -1,0 +1,115 @@
+#version 450
+
+// Click detection on a MUSE frame's raw baseband (the equaliser's output, before
+// rescale, the non-linear step and de-emphasis), invoked with global invocation
+// ids from (0, 0) to (MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT).  Writes a flag per
+// sample for repair_clicks_apply.comp.
+//
+// A weak carrier makes the demodulator slip a cycle now and then: an impulse of
+// either polarity in the baseband, one or two samples wide, which de-emphasis
+// spreads and the gamma's clip bounds, a dark break across a white stroke or a
+// bright dot on black (Top Gun from an HLD-X9, 2026-11-19).  Nothing in the
+// frame tells such a sample from picture, and nor does the frame before it: the
+// text that shows it has strokes one sample wide on this grid, and when it is
+// film, the weave moves them by fractions of a sample, and on 2:3 pulldown the
+// same-phase frames N - 2 and N + 2 are often the same film frame while N is the
+// other.  Two things single a click out.  It is not repeatable: the frames of the
+// same sub-sampling phase on either side, N - 2 and N + 2, agree with each other
+// where the clicked one departs from both (so this runs on the frame two reads
+// behind the newest, with both neighbours in the ring).  And its area is one
+// carrier cycle: the slip is a fixed step of the phase, which the demodulator
+// turns into an impulse of fixed area, about 900 raw units on the 60 MHz
+// captures, where a shifted stroke's departure alternates in sign and sums to
+// nothing -- on the card measured 2026-12-05, 438 of 520 two-sided departures
+// had an area under 100 and 65 an area of 800 to 1000, nothing between.  Only
+// the raw baseband keeps that quantum: the non-linear step compresses a large
+// excursion and the gamma clips it.
+//
+// So a sample is a click when it belongs to a run of at most three samples that
+// depart from the mean of the two neighbours by more than `threshold` with the
+// neighbours agreeing within `agreement`, the departure summed over the run and
+// one sample on each side exceeds `area` in magnitude, and the departure summed
+// over the three samples beyond that on each side stays under a third of `area`:
+// a feature a film frame carries for its two video frames (bright in N - 1 and N,
+// dark in N - 2 and N + 2) departs along its whole width, with only the samples
+// at its crest past the threshold, and the flank sums say so, where a click's
+// flanks alternate in sign and sum to little (jp-muse, 2026-12-05: 4.9 such
+// events per frame without the flank test, 0.3 with it, the card keeping 87 % of
+// its clicks).  The raw values are
+// taken through the frame's rescale first, so the thresholds are in MUSE levels
+// (16 black, 239 white, before the non-linear step) whatever the input path's
+// own scale (the 16.2 MHz baseband reader's is a tenth of the RF path's).
+
+#include "muse.h"
+
+layout(push_constant) uniform PushConstants {
+    float threshold; // a sample's departure from the neighbours' mean that starts a run
+    float area;      // the run's summed departure that makes it a click
+    float agreement; // how closely the two neighbours must agree over the run
+    float rescale1;  // the frame's rescale, raw -> levels: (v - rescale2) / rescale1
+    float rescale2;
+};
+
+layout(set = 0, binding = 0) buffer readonly raw_buffer {
+    float16_t raw[][MUSE_TOTAL_WIDTH];
+};
+
+layout(set = 0, binding = 1) buffer readonly next_raw_buffer {
+    float16_t next_raw[][MUSE_TOTAL_WIDTH]; // the same-phase frame after this one
+};
+
+layout(set = 0, binding = 2) buffer readonly prev_raw_buffer {
+    float16_t prev_raw[][MUSE_TOTAL_WIDTH]; // the same-phase frame before it
+};
+
+layout(set = 0, binding = 3) buffer writeonly flags_buffer {
+    uint8_t flags[][MUSE_TOTAL_WIDTH]; // 1 where the sample is a click
+};
+
+float level(float16_t v) {
+    return (float(v) - rescale2) / rescale1;
+}
+
+float departure(uint row, int col) {
+    return level(raw[row][col]) - 0.5 * (level(next_raw[row][col]) + level(prev_raw[row][col]));
+}
+
+void main() {
+    uint row = gl_GlobalInvocationID.y;
+    uint col = gl_GlobalInvocationID.x;
+    if (row >= MUSE_TOTAL_HEIGHT || col >= MUSE_TOTAL_WIDTH)
+        return;
+
+    // notice row and col start at 0 -- in the muse spec numbering starts at 1
+    bool is_picture_area = (row >= 46 && row < 562 || row >= 608 && row < 1124) && col >= 106;
+    bool is_color_area = (row >= 42 && row < 558 || row >= 604 && row < 1120) && col >= 11 && col < 105;
+    flags[row][col] = uint8_t(0);
+    if (!is_picture_area && !is_color_area)
+        return;
+    int lo = is_picture_area ? 106 : 11;
+    int hi = is_picture_area ? MUSE_TOTAL_WIDTH : 105;
+
+    int c = int(col);
+    if (abs(departure(row, c)) <= threshold)
+        return;
+    int l = c, r = c;
+    while (l - 1 >= lo && abs(departure(row, l - 1)) > threshold) l--;
+    while (r + 1 < hi && abs(departure(row, r + 1)) > threshold) r++;
+    if (r - l + 1 > 3)
+        return;
+    for (int j = l; j <= r; j++)
+        if (abs(level(next_raw[row][j]) - level(prev_raw[row][j])) >= agreement)
+            return;
+    float sum = 0.0;
+    for (int j = max(l - 1, lo); j <= min(r + 1, hi - 1); j++)
+        sum += departure(row, j);
+    if (abs(sum) <= area)
+        return;
+    float left = 0.0, right = 0.0;
+    for (int j = max(l - 4, lo); j <= max(l - 2, lo); j++)
+        left += departure(row, j);
+    for (int j = min(r + 2, hi - 1); j <= min(r + 4, hi - 1); j++)
+        right += departure(row, j);
+    if (abs(left) < area / 3.0 && abs(right) < area / 3.0)
+        flags[row][col] = uint8_t(1);
+}

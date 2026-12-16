@@ -1,6 +1,8 @@
 // Copyright 2023-2026 Staffan Ulfberg
 // This file is licensed under the provisions of the GNU General Public License v3 or later (see gpl-3.0.txt)
 
+#include <algorithm>
+#include <cstdint>
 #include <map>
 #include <cassert>
 #include <filesystem>
@@ -9,29 +11,30 @@
 #include "MuseConstants.h"
 #include "PhaseCorrect16MHzFrameReader.h"
 #include "input/InputReaderFactory.h"
+#include "input/ByteSource.h"
 #include "logging/Logger.h"
 
 using namespace std;
 
-static constexpr off_t c_samples_per_frame = MUSE_TOTAL_HEIGHT * MUSE_TOTAL_WIDTH;
+static constexpr int64_t c_samples_per_frame = MUSE_TOTAL_HEIGHT * MUSE_TOTAL_WIDTH;
 
 PhaseCorrect16MHzFrameReader::PhaseCorrect16MHzFrameReader(
         Logger &log,
-        const std::string &filename, InputFormat input_format, double initial_seek_seconds,
+        PreparedInput input, double initial_seek_seconds,
         const std::optional<std::string> &output_filename)
-        : FrameReader(log, filename,
-                      filesystem::is_fifo(filename),
+        : FrameReader(log, input.name(),
+                      input.isLive(),
                       initial_seek_seconds, output_filename),
-          m_input_format(input_format),
+          m_input(std::move(input)),
           m_input_reader(nullptr) {
 }
 
 bool PhaseCorrect16MHzFrameReader::initialize(std::vector<std::unique_ptr<MuseInputBlock>> &buffers) {
+    m_input_reader = m_input.open(c_samples_per_frame, &m_log);
+    m_input_reader->initialize();
+
     auto [samples_to_skip, input_scale] = compute_initial_skip(m_log);
     m_input_scale = input_scale;
-
-    m_input_reader = makeInputReader(m_filename, m_input_format, c_samples_per_frame);
-    m_input_reader->initialize();
 
     m_log.info(eInput, std::format("Skipping {} initial samples", samples_to_skip));
     m_input_reader->seek(samples_to_skip);
@@ -44,22 +47,27 @@ void PhaseCorrect16MHzFrameReader::cleanup() {
     m_input_reader.reset();
 }
 
-void PhaseCorrect16MHzFrameReader::seek(double seconds) {
+bool PhaseCorrect16MHzFrameReader::seek(double seconds) {
     if (!m_input_is_realtime) {
         std::unique_lock<std::mutex> lock(m_mutex);
 
-        off_t frames_to_seek = (off_t)(seconds * 30);
-        off_t samples_to_seek = frames_to_seek * c_samples_per_frame;
+        // Whole frames only, clamped at the sync origin -- seeking to the file
+        // start would lose the frame alignment found by compute_initial_skip()
+        int64_t frames_to_seek = std::max((int64_t)(seconds * 30), -m_frame_position);
+        int64_t samples_to_seek = frames_to_seek * c_samples_per_frame;
         double actual_seek_time = (double)frames_to_seek / 30.0;
         m_log.info(eInput, std::format("Seeking relative time {} s, {} samples.",
                                        actual_seek_time, samples_to_seek));
-        m_input_reader->seek(samples_to_seek);
+        if (!m_input_reader->seek(samples_to_seek))
+            return false;
+        m_frame_position += frames_to_seek;
 
         // discard content in existing input buffers
         move(m_filled_input_buffers.begin(), m_filled_input_buffers.end(), back_inserter(m_vacant_input_buffers));
         m_filled_input_buffers.clear();
         m_cv_vacant.notify_one();
     }
+    return true;
 }
 
 void PhaseCorrect16MHzFrameReader::threadFunc() {
@@ -78,11 +86,12 @@ void PhaseCorrect16MHzFrameReader::threadFunc() {
         auto data = buffer->video_data->data<float>();
         if (m_input_reader->readFloats(data) != (int)c_samples_per_frame)
             break;
-        for (off_t i = 0; i < c_samples_per_frame; i++)
+        for (int64_t i = 0; i < c_samples_per_frame; i++)
             data[i] = data[i] * m_input_scale.first + m_input_scale.second;
         memset(buffer->dropout_data->data<uint8_t>(), 0, sizeof(buffer->dropout_data->size()));
 
         std::unique_lock<std::mutex> lock(m_mutex);
+        m_frame_position++;
         m_cv_filled.notify_one();
         m_filled_input_buffers.push_back(std::move(buffer));
     }
@@ -91,14 +100,16 @@ void PhaseCorrect16MHzFrameReader::threadFunc() {
     m_reader_thread_finished = true;
 }
 
+// Looks at the first two frames of the input through m_input_reader and puts
+// it back to the start afterwards (a live input cannot go back: the two
+// frames are lost, and the skip then counts from the third).
 pair<int, pair<float, float>> PhaseCorrect16MHzFrameReader::compute_initial_skip(Logger &log) {
-    constexpr off_t two_frame_size = 480 * 1125 * 2;
-    auto reader = makeInputReader(m_filename, m_input_format, two_frame_size);
-    reader->initialize();
-
+    constexpr int64_t two_frame_size = c_samples_per_frame * 2;
     vector<float> buffer(two_frame_size);
-    if (reader->readFloats(buffer.data()) != (int)two_frame_size)
-        throw runtime_error("PhaseCorrect16MHzFrameReader: not enough input data to compute initial skip");
+    for (int64_t at = 0; at < two_frame_size; at += c_samples_per_frame)
+        if (m_input_reader->readFloats(buffer.data() + at) != (int)c_samples_per_frame)
+            throw runtime_error("PhaseCorrect16MHzFrameReader: not enough input data to compute initial skip");
+    m_input_reader->seek(-two_frame_size);
 
     auto sorted(buffer);
     sort(sorted.begin(), sorted.end());

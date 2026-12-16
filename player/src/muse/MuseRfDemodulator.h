@@ -4,6 +4,7 @@
 #ifndef MUSECPP_MUSERFDEMODULATOR_H
 #define MUSECPP_MUSERFDEMODULATOR_H
 
+#include <cstdint>
 #include <fcntl.h>
 #include <unistd.h>
 #include <fstream>
@@ -46,7 +47,8 @@ struct MuseDemodulatedBlock {
                 vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferDst, musevk::HostAccess::eHostRead);
     }
 
-    long input_offset; // the number of samples in the input before this block
+    int64_t input_offset; // the number of samples in the input before this block
+    uint32_t seek_generation = 0; // the demodulator's seek count when the block's input was read
     std::shared_ptr<musevk::VulkanBuffer> video_data;
     std::shared_ptr<musevk::VulkanBuffer> dropouts; // 1-to-1 with the video_data array. 0 or 1 for now, but could indicate how certain we are in the future
     std::vector<float> efm_input; // raw input samples staged for the EFM worker thread; empty when EFM is disabled
@@ -55,13 +57,22 @@ struct MuseDemodulatedBlock {
 
 class MuseRfDemodulator : public RfDemodulator<MuseDemodulatedBlock> {
 public:
-    MuseRfDemodulator(Logger &log, std::string executable_dir, std::string filename, float sample_frequency,
-                      musevk::VulkanManager &vulkan_manager, InputFormat input_format, bool benchmark_shaders,
-                      bool efm_enabled);
+    MuseRfDemodulator(Logger &log, std::string executable_dir, PreparedInput input, float sample_frequency,
+                      musevk::VulkanManager &vulkan_manager, bool benchmark_shaders,
+                      bool efm_enabled, int efm_adaptive_filter_size);
     MuseRfDemodulator(const MuseRfDemodulator&) = delete;
     void operator=(const MuseRfDemodulator&) = delete;
 
+    // Join the demodulator thread while demodulate() and m_efm_demodulator
+    // still exist; the base destructor's cleanup() would be too late.
+    ~MuseRfDemodulator() {
+        cleanup();
+    }
+
     void setEfmEnabled(bool enabled) { m_efm_enabled = enabled; }
+    // Taps in the EFM timing recovery's adaptive filter (0 disables it); applied at the next block
+    void setEfmAdaptiveFilterSize(int size) { m_efm_demodulator.setAdaptiveFilterSize(size); }
+    [[nodiscard]] int efmAdaptiveFilterSize() const { return m_efm_demodulator.adaptiveFilterSize(); }
 
 protected:
     void demodulate() override;

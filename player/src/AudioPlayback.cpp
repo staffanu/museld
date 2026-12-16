@@ -8,6 +8,7 @@
 #define MA_NO_RESOURCE_MANAGER
 #define MA_NO_ENGINE
 #define MA_NO_NODE_GRAPH
+#include <cstdint>
 #include <miniaudio.h>
 
 #include <algorithm>
@@ -22,13 +23,22 @@ using namespace std;
 
 namespace {
 
-// Semantic meaning of AudioFrame::samples[k]; miniaudio routes/mixes these to
-// whatever channel layout the output device actually has.
-constexpr ma_channel c_channel_map[4] = {
-    MA_CHANNEL_FRONT_LEFT,  // channel 1
-    MA_CHANNEL_FRONT_RIGHT, // channel 2
-    MA_CHANNEL_BACK_LEFT,   // channel 3
-    MA_CHANNEL_BACK_RIGHT,  // channel 4
+// Semantic meaning of AudioFrame::samples[k] per mode; miniaudio routes/mixes
+// these to whatever channel layout the output device actually has (a stereo
+// device gets a downmix, a surround receiver over HDMI gets the channels).
+constexpr ma_channel c_channel_map_quad[4] = { // MODE_A, and the stereo modes use the first two
+    MA_CHANNEL_FRONT_LEFT,
+    MA_CHANNEL_FRONT_RIGHT,
+    MA_CHANNEL_BACK_LEFT,
+    MA_CHANNEL_BACK_RIGHT,
+};
+constexpr ma_channel c_channel_map_51[MAX_AUDIO_CHANNELS] = { // MODE_AC3 / MODE_DTS
+    MA_CHANNEL_FRONT_LEFT,
+    MA_CHANNEL_FRONT_RIGHT,
+    MA_CHANNEL_FRONT_CENTER,
+    MA_CHANNEL_LFE,
+    MA_CHANNEL_SIDE_LEFT,
+    MA_CHANNEL_SIDE_RIGHT,
 };
 
 } // namespace
@@ -51,10 +61,40 @@ AudioPlayback::AudioPlayback(Logger &log)
   m_read_frac(0),
   m_current_mode(MODE_UNKNOWN),
   m_channels_used(0),
+  m_ma_log(nullptr),
   m_context(nullptr),
   m_device(nullptr) {
+    // miniaudio's messages (why a backend was not initialized, mostly) go to
+    // the audio log category; miniaudio's levels map onto ours
+    auto *ma_logger = new ma_log;
+    if (ma_log_init(nullptr, ma_logger) != MA_SUCCESS) {
+        delete ma_logger;
+        ma_logger = nullptr;
+    } else {
+        ma_log_register_callback(ma_logger, ma_log_callback_init(
+                [](void *user_data, ma_uint32 level, const char *message) {
+                    auto &log = *static_cast<Logger *>(user_data);
+                    std::string text = std::string("miniaudio: ") + message;
+                    while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
+                        text.pop_back();
+                    if (level == MA_LOG_LEVEL_ERROR)
+                        log.error(eAudio, text);
+                    else if (level == MA_LOG_LEVEL_WARNING)
+                        log.warn(eAudio, text);
+                    else
+                        log.debug(eAudio, text);
+                }, &m_log));
+    }
+
+    m_ma_log = ma_logger;
+    ma_context_config context_config = ma_context_config_init();
+    context_config.pLog = ma_logger;
+    // iOS/tvOS: the output-only audio session category.  The default tries
+    // PlayAndRecord first, which an Apple TV has no microphone for.
+    context_config.coreaudio.sessionCategory = ma_ios_session_category_playback;
+
     m_context = new ma_context;
-    auto audio_status = ma_context_init(nullptr, 0, nullptr, m_context);
+    auto audio_status = ma_context_init(nullptr, 0, &context_config, m_context);
     if (audio_status != MA_SUCCESS) {
         delete m_context;
         m_context = nullptr;
@@ -64,16 +104,29 @@ AudioPlayback::AudioPlayback(Logger &log)
     m_log.debug(eAudio, std::format("Audio backend: {}", ma_get_backend_name(m_context->backend)));
 }
 
-void AudioPlayback::cleanup() {
-    if (m_device != nullptr)
-        closeStream();
+// Must not throw, and must run even during stack unwinding: the miniaudio
+// device owns a callback thread that reaches back into this object through
+// pUserData, so the device has to be gone before the members are.
+AudioPlayback::~AudioPlayback() {
+    if (m_device != nullptr) {
+        ma_device_uninit(m_device); // stops the device and joins the callback
+        delete m_device;
+        m_device = nullptr;
+    }
 
     if (m_context != nullptr) {
         auto audio_status = ma_context_uninit(m_context);
         delete m_context;
         m_context = nullptr;
         if (audio_status != MA_SUCCESS)
-            throw runtime_error(string("miniaudio: ") + ma_result_description(audio_status));
+            m_log.error(eAudio, string("miniaudio: ") + ma_result_description(audio_status));
+    }
+
+    if (m_ma_log != nullptr) {
+        auto *ma_logger = static_cast<ma_log *>(m_ma_log);
+        ma_log_uninit(ma_logger);
+        delete ma_logger;
+        m_ma_log = nullptr;
     }
 }
 
@@ -110,8 +163,9 @@ void AudioPlayback::add_samples(AudioMode const &audio_mode, int const &sample_c
         m_audio_speed_adjust = clamp(error * c_speed_adjust_p_gain + m_speed_adjust_integral,
                                      -c_max_speed_adjust, c_max_speed_adjust);
 
-        m_log.debug(eAudio, std::format("Audio buffer size: {}, adjustment: {:.5f} (integral {:.5f})",
-                                        audio_buffer_size, (double)m_audio_speed_adjust, m_speed_adjust_integral));
+        m_log.debug(eAudio, std::format("Audio buffer size: {}, adjustment: {:.5f} (integral {:.5f}), adding {}",
+                                        audio_buffer_size, (double)m_audio_speed_adjust, m_speed_adjust_integral,
+                                        sample_count));
     }
 
     int discard_count = 0;
@@ -125,8 +179,12 @@ void AudioPlayback::add_samples(AudioMode const &audio_mode, int const &sample_c
         } else
             discard_count++;
     }
-    if (discard_count != 0)
-        m_log.error(eAudio, std::format("Discarded {} samples", discard_count));
+    if (discard_count != 0) {
+        if (m_discards_expected)
+            m_log.debug(eAudio, std::format("Discarded {} samples (the decode outruns the audio device)", discard_count));
+        else
+            m_log.error(eAudio, std::format("Discarded {} samples", discard_count));
+    }
 }
 
 // Real-time audio thread: no locking, allocation or logging in here.
@@ -194,13 +252,16 @@ void AudioPlayback::openStream() {
             m_log.debug(eAudio, std::format("Device {}: {}{}", i, device_infos[i].name,
                                             device_infos[i].isDefault ? " (default)" : ""));
 
-    m_channels_used = m_current_mode == MODE_A ? 4 : 2;
+    const bool surround = m_current_mode == MODE_AC3 || m_current_mode == MODE_DTS;
+    m_channels_used = m_current_mode == MODE_A ? 4 : surround ? MAX_AUDIO_CHANNELS : 2;
 
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_s16;
     config.playback.channels = m_channels_used;
-    config.playback.pChannelMap = const_cast<ma_channel *>(c_channel_map);
-    config.sampleRate = m_current_mode == MODE_A ? 32000 : m_current_mode == MODE_B ? 48000 : 44100;
+    config.playback.pChannelMap = const_cast<ma_channel *>(surround ? c_channel_map_51 : c_channel_map_quad);
+    config.sampleRate = m_current_mode == MODE_A ? 32000
+        : m_current_mode == MODE_B || m_current_mode == MODE_ANALOG || m_current_mode == MODE_AC3
+            ? 48000 : 44100; // MODE_EFM and MODE_DTS are the CD rate
     config.resampling.linear.lpfOrder = MA_MAX_FILTER_ORDER; // best quality for the conversion to the device rate
     config.periodSizeInFrames = 256;
     config.dataCallback = audio_callback;
@@ -219,8 +280,14 @@ void AudioPlayback::openStream() {
                                    m_device->playback.internalChannels, m_device->playback.internalSampleRate));
 
     audio_status = ma_device_start(m_device);
-    if (audio_status != MA_SUCCESS)
+    if (audio_status != MA_SUCCESS) {
+        // Uninit before throwing: an initialized device has the callback armed,
+        // and the destructor must not find a device it believes is running.
+        ma_device_uninit(m_device);
+        delete m_device;
+        m_device = nullptr;
         throw runtime_error(string("miniaudio: ") + ma_result_description(audio_status));
+    }
 }
 
 void AudioPlayback::closeStream() {

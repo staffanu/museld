@@ -4,6 +4,7 @@
 #ifndef MUSECPP_MEMORYALLOCATOR_H
 #define MUSECPP_MEMORYALLOCATOR_H
 
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <vulkan/vulkan.hpp>
@@ -63,6 +64,9 @@ namespace musevk {
         AllocatedMemory allocate(vk::MemoryRequirements memory_requirements, int32_t memory_type_index, bool host_visible, int pool_tag);
 
         void free(AllocatedMemory memory);
+
+        // Sub-allocations not yet freed: zero before the device may be destroyed
+        [[nodiscard]] size_t liveAllocations();
 
         ~MemoryAllocator();
 

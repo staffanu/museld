@@ -1,6 +1,9 @@
 // Copyright 2024-2026 Staffan Ulfberg
 // This file is licensed under the provisions of the GNU General Public License v3 or later (see gpl-3.0.txt)
 
+#include <cstdint>
+#include <algorithm>
+#include <bit>
 #include "TextRenderer.h"
 #include "musevk/Size.h"
 #include "musevk/VulkanUtil.h"
@@ -9,35 +12,91 @@ using namespace musevk;
 
 TextRenderer::TextRenderer(std::string const &executable_dir, VulkanManager &vulkan_manager, CommandPool &command_pool)
 : m_vulkan_manager(vulkan_manager),
-  // Font data is widened to uint32_t to avoid corrupted reads on some AMD drivers (observed on
-  // Ryzen integrated GPU). See matching comment in render_text.comp.
+  // Font data is widened to uint32_t: 16-bit access has been seen corrupted on some AMD
+  // drivers (Ryzen integrated GPUs). See matching comment in render_text.comp.
   m_font_buffer(VulkanUtil::createDeviceBuffer(vulkan_manager, command_pool, Size(c_font_definition.size()),
                     std::vector<uint32_t>(c_font_definition.begin(), c_font_definition.end()))),
+  // The strings drawn each frame go through this ring buffer instead of the push
+  // constants; see the RADV divergent-indexing comment in render_text.comp.
+  m_text_buffer(std::make_shared<VulkanBuffer>(vulkan_manager, Size(c_text_ring_words), sizeof(uint32_t),
+                    vk::BufferUsageFlagBits::eStorageBuffer, eHostWrite)),
   m_render_text_shader(std::shared_ptr<ComputeShader>(
-          new ComputeShader(m_vulkan_manager.getDevice(),
-                            "render_text", {eBuffer, eImage}, sizeof(uint16_t) * 64,
-                            musevk::VulkanUtil::loadSpirv(executable_dir, "render_text.comp"), musevk::Size(0)))) {
+          new ComputeShader(m_vulkan_manager,
+                            "render_text", {eBuffer, eBuffer, eImage}, sizeof(uint16_t) * 64,
+                            musevk::VulkanUtil::loadSpirv(executable_dir, "render_text.comp"), musevk::Size(0)))),
+  m_fill_rect_shader(std::shared_ptr<ComputeShader>(
+          new ComputeShader(m_vulkan_manager,
+                            "fill_rect", std::vector<MemoryObjectType>{eImage, eImage}, sizeof(uint32_t) * 8, // spelt out for GCC
+                            musevk::VulkanUtil::loadSpirv(executable_dir, "fill_rect.comp"), musevk::Size(0)))) {
+}
+
+void TextRenderer::fillRect(std::shared_ptr<VulkanImage> const &image, int x, int y, int width, int height,
+                            float red, float green, float blue, float alpha, CommandBuffer &command_buffer) {
+    // Clipped to the image
+    const int x0 = std::max(0, x), y0 = std::max(0, y);
+    const int x1 = std::min((int)image->getWidth(), x + width), y1 = std::min((int)image->getHeight(), y + height);
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    image->enqueueTransitionLayout(command_buffer, vk::ImageLayout::eGeneral,
+                                   vk::PipelineStageFlagBits::eTopOfPipe,
+                                   vk::PipelineStageFlagBits::eComputeShader,
+                                   vk::AccessFlags(), vk::AccessFlagBits::eShaderWrite);
+    // The image twice: read-only and write-only bindings (see the shader)
+    auto current = m_fill_rect_shader->getBuffersForDescriptorSet(0);
+    if (current.size() != 2 || current[0] != image || current[1] != image)
+        m_fill_rect_shader->updateBufferDescriptorsInSet(0, {image, image});
+    // The colour rides in the push constants as the bits of floats
+    const std::vector<uint32_t> push_constants = {
+            (uint32_t)x0, (uint32_t)y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0),
+            std::bit_cast<uint32_t>(red), std::bit_cast<uint32_t>(green),
+            std::bit_cast<uint32_t>(blue), std::bit_cast<uint32_t>(alpha)};
+    m_fill_rect_shader->updateWorkgroup(Size(x1 - x0, y1 - y0));
+    command_buffer.enqueueComputeShader(m_fill_rect_shader, push_constants);
+}
+
+// The glyph of a byte: printable ASCII, the two arrows after it (c_arrow_up and
+// c_arrow_down), a space for anything else
+int TextRenderer::glyphIndex(unsigned char c) {
+    if (c >= c_font_codepoint_begin && c < c_font_codepoint_end)
+        return c - c_font_codepoint_begin;
+    if (c == (unsigned char)c_arrow_up[0])
+        return c_font_codepoint_end - c_font_codepoint_begin;
+    if (c == (unsigned char)c_arrow_down[0])
+        return c_font_codepoint_end - c_font_codepoint_begin + 1;
+    return 0;
 }
 
 void TextRenderer::drawText(std::shared_ptr<VulkanImage> const &image, int x, int y, std::string s, int scale, CommandBuffer &command_buffer) {
+    // Two glyph-index pairs per word; each string starts on a word boundary in the ring.
+    const int n_words = ((int)s.length() + 3) / 4;
+    if (m_text_ring_offset + n_words > c_text_ring_words)
+        m_text_ring_offset = 0;
+
     std::vector<uint16_t> push_constants = {
             (uint16_t)x,     // top_left_x
             (uint16_t)y,     // top_left_y
             (uint16_t)scale, // scale
             c_glyph_width,   // font_width
             c_glyph_height,  // font_height
-            (uint16_t)s.size() // n_characters
+            (uint16_t)s.size(), // n_characters
+            (uint16_t)m_text_ring_offset // text_word_offset
     };
-
-    for (int i = 0; i < s.length(); i += 2) {
-        char c1 = s[i];
-        char c2 = i + 1 < s.length() ? s[i + 1] : ' ';
-        int glyph_index1 = c1 >= c_font_codepoint_begin && c1 < c_font_codepoint_end ? c1 - c_font_codepoint_begin : 0;
-        int glyph_index2 = c2 >= c_font_codepoint_begin && c2 < c_font_codepoint_end ? c2 - c_font_codepoint_begin : 0;
-        push_constants.push_back((glyph_index1 << 8) | glyph_index2);
-    }
-    assert(push_constants.size() <= 64); // max push constant size that is guaranteed
     push_constants.resize(64);
+
+    uint32_t *text_words = m_text_buffer->data<uint32_t>() + m_text_ring_offset;
+    for (int i = 0; i < s.length(); i += 2) {
+        const unsigned char c1 = (unsigned char)s[i];
+        const unsigned char c2 = i + 1 < s.length() ? (unsigned char)s[i + 1] : ' ';
+        const int glyph_index1 = glyphIndex(c1);
+        const int glyph_index2 = glyphIndex(c2);
+        uint32_t pair = (glyph_index1 << 8) | glyph_index2;
+        if (i % 4 == 0)
+            text_words[i / 4] = pair;
+        else
+            text_words[i / 4] |= pair << 16;
+    }
+    m_text_ring_offset += n_words;
+    m_text_buffer->synchronizeHostWrites(command_buffer);
 
     image->enqueueTransitionLayout(command_buffer, vk::ImageLayout::eGeneral,
                                    vk::PipelineStageFlagBits::eTopOfPipe,
@@ -49,8 +108,8 @@ void TextRenderer::drawText(std::shared_ptr<VulkanImage> const &image, int x, in
     // more than one text on the same image. (So, if we ever want to write to two different
     // images using the same command buffer, we need to remove the hard coded descriptor set 0.)
     auto currentBuffers = m_render_text_shader->getBuffersForDescriptorSet(0);
-    if (currentBuffers.size() != 2 || currentBuffers[1] != image)
-        m_render_text_shader->updateBufferDescriptorsInSet(0, {m_font_buffer, image});
+    if (currentBuffers.size() != 3 || currentBuffers[2] != image)
+        m_render_text_shader->updateBufferDescriptorsInSet(0, {m_font_buffer, m_text_buffer, image});
 
     m_render_text_shader->updateWorkgroup(Size(c_glyph_width * s.length() * scale, c_glyph_height * scale));
     command_buffer.enqueueComputeShader(m_render_text_shader, push_constants);
@@ -62,6 +121,10 @@ void TextRenderer::drawText(std::shared_ptr<VulkanImage> const &image, int x, in
  *
  * To generate the code below from a bdf file, this command line was used:
  * awk < spleen12x24.bdf '/^ENCODING/ { printf("// %d (%c)\n        ", c, c); c=$2 } /^[0-9A-F]{4}/ { printf("0x%s, ", $1) }'
+ *
+ * The two glyphs after the ASCII range (codepoints 127 and 128, the up and down
+ * arrows of the menu's scroll marks) are not part of Spleen: they were drawn here
+ * and must be kept when the table is regenerated.
  */
 const std::vector<uint16_t> TextRenderer::c_font_definition = {
         0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, // 32 ( )
@@ -159,4 +222,8 @@ const std::vector<uint16_t> TextRenderer::c_font_definition = {
         0x0000, 0x0000, 0x0000, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0000, 0x0000, 0x0000, // 124 (|)
         0x0000, 0x3C00, 0x0600, 0x0300, 0x0300, 0x0300, 0x0300, 0x0300, 0x0300, 0x0300, 0x0180, 0x00E0, 0x00E0, 0x0180, 0x0300, 0x0300, 0x0300, 0x0300, 0x0300, 0x0300, 0x0300, 0x0600, 0x3C00, 0x0000, // 125 (})
         0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x3860, 0x6C60, 0xC6C0, 0xC380, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, // 126 (~)
+        // after the ASCII range: an up arrow and a down arrow (c_arrow_up, c_arrow_down);
+        // drawn here, not from the Spleen bdf file
+        0x0000, 0x0000, 0x0600, 0x0F00, 0x1F80, 0x3FC0, 0x7FE0, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+        0x0000, 0x0000, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x0600, 0x7FE0, 0x3FC0, 0x1F80, 0x0F00, 0x0600, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
 };

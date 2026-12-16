@@ -7,10 +7,13 @@ on:
 
 jobs:
   linux:
-    name: Linux (museld + ac3rf-efm-decode + python + tests)
-    runs-on: ubuntu-latest
+    name: Linux (museld + ac3rf-efm-decode + tests)
+    # Pinned: ubuntu-latest became 26.04 on 2026-11-13 and the LunarG apt
+    # repository has no list for it yet (the Vulkan SDK step fails); move on
+    # when https://packages.lunarg.com/vulkan/lunarg-vulkan-resolute.list exists
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Ubuntu's own Vulkan packages are too old for the vulkan-hpp API museld
       # uses (vk::detail, typed debug callback); use the LunarG SDK instead.
@@ -26,13 +29,32 @@ jobs:
         run: |
           sudo apt-get install -y \
             ninja-build pkg-config \
-            libglfw3-dev libflac++-dev \
+            libflac++-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxfixes-dev libxss-dev libxtst-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols libdecor-0-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
-            catch2 python3-dev
+            catch2
+
+      # No Ubuntu package exists for ONNX Runtime (USE_OCR), and the release
+      # tarballs went with the microsoft/onnxruntime repository, which has
+      # returned 404 since 2026-11-17; the NuGet package on nuget.org carries
+      # the same headers and the Linux library, laid out here as the tarball was.
+      - name: Install ONNX Runtime
+        run: |
+          curl -fsSL -o onnxruntime.nupkg \
+            https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.22.0
+          unzip -q onnxruntime.nupkg -d onnxruntime-nupkg
+          mkdir -p "$HOME/onnxruntime/lib"
+          cp -r onnxruntime-nupkg/build/native/include "$HOME/onnxruntime/include"
+          cp onnxruntime-nupkg/runtimes/linux-x64/native/libonnxruntime.so \
+            "$HOME/onnxruntime/lib/libonnxruntime.so.1.22.0"
+          ln -s libonnxruntime.so.1.22.0 "$HOME/onnxruntime/lib/libonnxruntime.so.1"
+          ln -s libonnxruntime.so.1.22.0 "$HOME/onnxruntime/lib/libonnxruntime.so"
 
       - name: Configure
         run: >
           cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON
+          -DCMAKE_PREFIX_PATH=$HOME/onnxruntime
           -S player -B build
 
       - name: Build
@@ -40,22 +62,61 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      - name: Build and test ldconv
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
+            -S ldconv -B build-ldconv
+          cmake --build build-ldconv
+          ctest --test-dir build-ldconv --output-on-failure
+
+  # FreeBSD is a secondary platform with no prebuilt downloads, but the build is
+  # kept working here. GitHub has no FreeBSD runner, so the job runs inside a VM
+  # on the Linux runner; the checkout lives on the host and is shared in, so the
+  # build commands run under /home/runner/work just like the other jobs.
+  freebsd:
+    name: FreeBSD (museld + ac3rf-efm-decode + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and test in a FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: |
+            pkg install -y git cmake ninja pkgconf \
+              vulkan-headers vulkan-loader sdl3 shaderc \
+              flac ffmpeg catch2
+          run: |
+            set -e
+            # USE_OCR=OFF: whether a prebuilt onnxruntime package is available
+            # in the quarterly pkg repo is not reliable enough for CI.
+            cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
+              -DUSE_OCR=OFF \
+              -S player -B build
+            cmake --build build
+            ctest --test-dir build --output-on-failure
+
+            cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
+              -S ldconv -B build-ldconv
+            cmake --build build-ldconv
+            ctest --test-dir build-ldconv --output-on-failure
 
   macos:
     name: macOS (museld + ac3rf-efm-decode + tests)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install dependencies
         run: >
-          brew install ninja glfw vulkan-headers vulkan-loader molten-vk shaderc
-          flac catch2 ffmpeg
+          brew install ninja sdl3 vulkan-headers vulkan-loader molten-vk shaderc
+          flac catch2 ffmpeg onnxruntime
 
       - name: Configure
         run: >
           cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON
-          -DBUILD_PYTHON=OFF
           -S player -B build
 
       - name: Build
@@ -63,6 +124,13 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      - name: Build and test ldconv
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
+            -S ldconv -B build-ldconv
+          cmake --build build-ldconv
+          ctest --test-dir build-ldconv --output-on-failure
 
   # Homebrew only has libraries for the architecture it is installed on, so each
   # architecture is built where it is native and the two are joined with lipo in
@@ -84,26 +152,26 @@ jobs:
             runner: macos-15-intel
             march: "x86-64-v3"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install dependencies
         run: >-
-          brew install ninja glfw vulkan-headers vulkan-loader molten-vk shaderc
-          flac ffmpeg
+          brew install ninja sdl3 vulkan-headers vulkan-loader molten-vk shaderc
+          flac ffmpeg onnxruntime
 
-      - name: Build without video export
+      # Two package flavors: minimal (no FFmpeg video export, no OCR) and full
+      # (everything).
+      - name: Build minimal
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DMUSELD_ARCH=${{ matrix.march }} -DUSE_LIBAV=OFF \
-            -DBUILD_PYTHON=OFF \
+            -DMUSELD_ARCH=${{ matrix.march }} -DUSE_LIBAV=OFF -DUSE_OCR=OFF \
             -S player -B build-lean
           cmake --build build-lean
 
-      - name: Build with video export
+      - name: Build full
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMUSELD_ARCH=${{ matrix.march }} \
-            -DBUILD_PYTHON=OFF \
             -S player -B build-full
           cmake --build build-full
 
@@ -114,8 +182,7 @@ jobs:
           out=stage/${{ matrix.arch }}
           mkdir -p "$out"
           "$stage" build-lean "$out/museld-macos" museld ac3rf-efm-decode
-          "$stage" build-full "$out/museld-macos-video-export" museld ac3rf-efm-decode
-          "$stage" build-lean "$out/ac3rf-efm-decode-macos" ac3rf-efm-decode
+          "$stage" build-full "$out/museld-macos-full" museld ac3rf-efm-decode
 
       - name: Check the staged packages
         run: |
@@ -142,7 +209,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: actions/download-artifact@v4
         with:
@@ -160,11 +227,10 @@ jobs:
         run: |
           set -euo pipefail
           merge=packaging/macos/merge-universal.sh
-          for name in museld-macos museld-macos-video-export ac3rf-efm-decode-macos; do
+          for name in museld-macos museld-macos-full; do
             case "$name" in
               museld-macos)                  out=museld-macos-universal ;;
-              museld-macos-video-export)     out=museld-macos-universal-video-export ;;
-              ac3rf-efm-decode-macos)        out=ac3rf-efm-decode-macos-universal ;;
+              museld-macos-full)             out=museld-macos-universal-full ;;
             esac
             "$merge" "stage/arm64/$name" "stage/x86_64/$name" "$out"
             zip -qry "$out.zip" "$out"
@@ -173,8 +239,7 @@ jobs:
       - name: Smoke test the packages
         run: |
           set -euo pipefail
-          for pkg in museld-macos-universal museld-macos-universal-video-export \
-                     ac3rf-efm-decode-macos-universal; do
+          for pkg in museld-macos-universal museld-macos-universal-full; do
             (packaging/macos/smoke-test.sh "$pkg" --universal)
           done
 
@@ -184,11 +249,22 @@ jobs:
           path: "*.zip"
           if-no-files-found: error
 
+      # The release page text is the tag's annotation (subject and body),
+      # so write it with git tag -a.  checkout may have dereferenced the tag,
+      # so fetch the real tag object before reading the annotation.
+      - name: Extract release notes from the tag annotation
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          git fetch --force origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" > RELEASE_NOTES.md
+
       - name: Attach packages to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: "*.zip"
+          body_path: RELEASE_NOTES.md
 
   windows:
     name: Windows MSYS2 (ac3rf-efm-decode + tests)
@@ -197,15 +273,18 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          install: git
+          # diffutils supplies the cmp that ldconv's round-trip test compares with
+          install: git diffutils
+          # onnxruntime: USE_OCR defaults on and builds subocr-test even with
+          # BUILD_MUSE=OFF
           pacboy: >-
-            gcc:p cmake:p ninja:p pkgconf:p flac:p catch:p
+            gcc:p cmake:p ninja:p pkgconf:p flac:p catch:p onnxruntime:p
 
       # BUILD_MUSE=OFF until museld is ported to Windows.
       #
@@ -217,7 +296,7 @@ jobs:
           git config --global --add safe.directory '*'
           cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
             -DMUSELD_ARCH=x86-64-v2 \
-            -DBUILD_MUSE=OFF -DBUILD_PYTHON=OFF \
+            -DBUILD_MUSE=OFF \
             -S player -B build
 
       - name: Build
@@ -225,6 +304,15 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      # Also the only place ldconv's Windows-only file handling (_fseeki64,
+      # binary mode on the standard streams) gets compiled at all.
+      - name: Build and test ldconv
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
+            -S ldconv -B build-ldconv
+          cmake --build build-ldconv
+          ctest --test-dir build-ldconv --output-on-failure
 
       # The packages are built at a baseline below AVX, so the AVX filter path is
       # reachable only through runtime detection -- and if that detection breaks,
@@ -242,8 +330,9 @@ jobs:
   # runtime is still experimental, but the build has to keep working since the
   # published packages come from here.
   #
-  # Two builds: FFmpeg is over 90% of the bytes museld needs, so the video export
-  # it provides gets its own download rather than being forced on everyone.
+  # Two builds: FFmpeg and ONNX Runtime dominate the bytes museld needs, so the
+  # video export and subtitle OCR they provide go in a "full" download rather
+  # than being forced on everyone.
   windows-package:
     name: Windows MSYS2 museld + packages
     runs-on: windows-latest
@@ -253,36 +342,57 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          install: git zip
+          install: git zip zstd
           pacboy: >-
-            gcc:p cmake:p ninja:p pkgconf:p flac:p ffmpeg:p
-            vulkan-headers:p vulkan-loader:p glfw:p shaderc:p
+            gcc:p cmake:p ninja:p pkgconf:p flac:p ffmpeg:p onnxruntime:p
+            vulkan-headers:p vulkan-loader:p sdl3:p shaderc:p
+
+      # MSYS2 moved abseil-cpp to 20260817 on 2026-10-29 without rebuilding
+      # onnxruntime (1.29.0-2, built 2026-09-25), whose onnxruntime.dll still
+      # imports the libabsl_*-2605.0.0.dll names, so the full package's museld
+      # does not start. Until onnxruntime is rebuilt, put the old abseil DLLs
+      # beside the new ones (their names differ by version, nothing collides)
+      # so the staging loop ships them. Remove this step once
+      # "ldd /ucrt64/bin/onnxruntime.dll" no longer lists 2605 names.
+      - name: Work around onnxruntime linked against an older abseil
+        run: |
+          set -euo pipefail
+          if ldd /ucrt64/bin/onnxruntime.dll | grep -q 'libabsl_.*-2605.0.0.dll => not found'; then
+            curl -fsSL -o abseil-old.pkg.tar.zst \
+              https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-abseil-cpp-20260526.0-1-any.pkg.tar.zst
+            tar --zstd -xf abseil-old.pkg.tar.zst -C / --wildcards 'ucrt64/bin/libabsl_*-2605.0.0.dll'
+            rm abseil-old.pkg.tar.zst
+            ldd /ucrt64/bin/onnxruntime.dll | grep -q 'not found' && { echo "onnxruntime.dll still has unresolved imports"; ldd /ucrt64/bin/onnxruntime.dll; exit 1; }
+            echo "onnxruntime.dll resolves again with the 20260526 abseil DLLs added"
+          else
+            echo "onnxruntime.dll resolves; this workaround step can be removed"
+          fi
 
       # The default -march=native would target whatever CPU this runner happens
       # to have; x86-64-v2 (Nehalem/Westmere and later) is the baseline for the
       # published binaries. This does not cost the AVX filter paths: those are
       # compiled in regardless of -march and selected at runtime, so the floor
       # here only decides which CPUs can run the binary at all.
-      - name: Build without video export
+      # Two package flavors: minimal (no FFmpeg video export, no OCR) and full
+      # (everything).
+      - name: Build minimal
         run: |
           git config --global --add safe.directory '*'
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DMUSELD_ARCH=x86-64-v2 -DUSE_LIBAV=OFF \
-            -DBUILD_PYTHON=OFF \
+            -DMUSELD_ARCH=x86-64-v2 -DUSE_LIBAV=OFF -DUSE_OCR=OFF \
             -S player -B build-lean
           cmake --build build-lean
 
-      - name: Build with video export
+      - name: Build full
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DMUSELD_ARCH=x86-64-v2 \
-            -DBUILD_PYTHON=OFF \
             -S player -B build-full
           cmake --build build-full
 
@@ -291,14 +401,12 @@ jobs:
           set -euo pipefail
           stage=packaging/windows/stage-package.sh
           "$stage" build-lean museld-windows-x86_64 museld.exe ac3rf-efm-decode.exe
-          "$stage" build-full museld-windows-x86_64-video-export museld.exe ac3rf-efm-decode.exe
-          "$stage" build-lean ac3rf-efm-decode-windows-x86_64 ac3rf-efm-decode.exe
+          "$stage" build-full museld-windows-x86_64-full museld.exe ac3rf-efm-decode.exe
 
       - name: Smoke test the packages
         run: |
           set -euo pipefail
-          for pkg in museld-windows-x86_64 museld-windows-x86_64-video-export \
-                     ac3rf-efm-decode-windows-x86_64; do
+          for pkg in museld-windows-x86_64 museld-windows-x86_64-full; do
             (packaging/windows/smoke-test.sh "$pkg")
           done
 
@@ -309,8 +417,19 @@ jobs:
           path: "*.zip"
           if-no-files-found: error
 
+      # The release page text is the tag's annotation (subject and body),
+      # so write it with git tag -a.  checkout may have dereferenced the tag,
+      # so fetch the real tag object before reading the annotation.
+      - name: Extract release notes from the tag annotation
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          git fetch --force origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" > RELEASE_NOTES.md
+
       - name: Attach packages to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: "*.zip"
+          body_path: RELEASE_NOTES.md

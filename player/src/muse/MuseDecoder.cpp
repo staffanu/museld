@@ -1,6 +1,8 @@
 // Copyright 2023-2026 Staffan Ulfberg
 // This file is licensed under the provisions of the GNU General Public License v3 or later (see gpl-3.0.txt)
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <map>
 #include <chrono>
@@ -51,6 +53,8 @@ MuseDecoder::MuseDecoder(
   m_efm_pcm_processor(log),
   m_equalizer(log, eq_mode, eq_alpha),
   m_frame_buffers() {
+    m_first_stage_command_buffer->setTimelineLabel("dec1");
+    m_second_stage_command_buffer->setTimelineLabel("dec2");
 }
 
 MuseDecoder::~MuseDecoder() {
@@ -62,19 +66,25 @@ MuseDecoder::~MuseDecoder() {
 }
 
 bool MuseDecoder::initialize() {
-    // Always keep the three latest frames (required for motion detection) -- pretend we have three already
-    // The newest frame is always at index 0
-    for (int i = 0; i < 3; i++)
+    // The ring: the displayed frame c_lookahead reads behind the newest, the
+    // three latest up to it for the motion detection -- pretend they are all
+    // there already.  The newest frame is always at index 0
+    m_frame_seek_generation.fill(c_no_frame_yet);
+    m_held_audio.clear();
+    for (int i = 0; i < c_ring_size; i++)
         m_frame_buffers.push_back(
                 new FrameBuffer(m_log, -i,
                                 make_unique<musevk::VulkanBuffer>(
                                         m_manager, musevk::Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT), 2 /* sizeof(float16) */,
+                                        vk::BufferUsageFlagBits::eStorageBuffer, musevk::eHostRead),
+                                make_unique<musevk::VulkanBuffer>(
+                                        m_manager, musevk::Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT), 2 /* sizeof(float16) */,
                                         vk::BufferUsageFlagBits::eStorageBuffer, musevk::eHostRead)));
 
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < c_ring_size; i++)
         for (int parity = 0; parity <= 1; parity++) {
             m_frame_buffers[i]->get_field(parity).set_prev_field(
-                    &m_frame_buffers[parity == 1 ? i : (i + 1) % 3]->get_field(1 - parity));
+                    &m_frame_buffers[parity == 1 ? i : (i + 1) % c_ring_size]->get_field(1 - parity));
         }
 
     m_frame_no = 0;
@@ -85,14 +95,22 @@ bool MuseDecoder::initialize() {
 }
 
 bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
-    const bool efm_audio = controls.efm_audio;
+    const bool efm_audio = controls.audio_track == AudioTrack::eEfm;
+    // --write-audio muse,efm: both tracks decoded, each delivered as its own
+    // track output besides the played one's
+    const auto listed = [&](AudioTrack track) {
+        return std::find(controls.extra_tracks.begin(), controls.extra_tracks.end(), track) != controls.extra_tracks.end();
+    };
+    const bool both_tracks = (efm_audio && listed(AudioTrack::eDefault)) || (!efm_audio && listed(AudioTrack::eEfm));
     const FieldInterpolationMode field_interpolation_mode = controls.field_interpolation_mode;
     const bool redo_last_field = controls.redo_last_field;
-    const bool enable_non_linear = controls.enable_non_linear;
     const DropoutMode dropout_mode = controls.dropout_mode;
     const bool output_yuv = controls.output_yuv;
 
     out.audio_sample_count = 0;
+    out.ac3_frames.clear();
+    out.track_audio.clear();
+    out.signature.reset();
     out.decoded = false;
 
     if (redo_last_field) // undo the field advance from the previous call
@@ -100,10 +118,18 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
 
     auto t0 = chrono::high_resolution_clock::now();
 
+    // A metadata probe (the chapter search) wants the disc code of the frame
+    // just read and nothing else: the picture stays as it is, no audio
+    const bool decode_video = m_decode_video && !controls.metadata_only;
+    const bool decode_audio = m_decode_audio && !controls.metadata_only;
+
     std::unique_ptr<MuseInputBlock> input_block = nullptr;
     InputStatus input_status = InputStatus::eNormal;
+    auto t_input_wait_start = chrono::high_resolution_clock::now();
+    long input_wait_us = 0; // the part of the elapsed time spent waiting for the reader
     if (m_field_index == 0 && !redo_last_field) {
         tie(input_block, input_status) = m_reader.getNextInputBuffer();
+        input_wait_us = chrono::duration_cast<chrono::microseconds>(chrono::high_resolution_clock::now() - t_input_wait_start).count();
         switch (input_status) {
             case InputStatus::eEof:
                 return false;
@@ -126,6 +152,14 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
         m_frame_buffers.pop_back();
         m_frame_buffers.push_front(frame_buffer);
         frame_buffer->set_frame_no(++m_frame_no, input_block->input_offset, input_block->input_samples_per_muse_sample);
+        std::rotate(m_frame_seek_generation.rbegin(), m_frame_seek_generation.rbegin() + 1,
+                    m_frame_seek_generation.rend());
+        m_frame_seek_generation[0] = input_block->seek_generation;
+        // The first frame after a seek: the audio deinterleaver holds the
+        // bits of the previous place on the disc, which decoded as a burst
+        // of noise at every search landing
+        if (m_frame_seek_generation[1] != c_no_frame_yet && m_frame_seek_generation[1] != m_frame_seek_generation[0])
+            m_audio_decoder.reset();
         shared_ptr<musevk::VulkanBuffer> input_vulkan_buffer = input_block->video_data;
 
         // Decode the control signal on the *raw* frame so the equaliser can pick the
@@ -250,15 +284,15 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
         // and when the adaptive equaliser is off it degenerates to a 1-tap identity
         // (= a plain float→fp16 conversion of input_vulkan_buffer).  The rest of the
         // muse compute chain consumes fp16, so this is always the first shader stage.
-        m_shaders.applyEqualizer(*m_first_stage_command_buffer, input_vulkan_buffer,
+        m_shaders.applyEqualizer(*m_first_stage_command_buffer, input_vulkan_buffer, frame_buffer->raw(),
                                  m_equalizer.taps(),
                                  m_equalizer.mode() != MuseAdaptiveEqualizer::Mode::eOff);
 
         m_shaders.applyRescaleAndDeemphasisAndGamma(*m_first_stage_command_buffer,
-                                                    m_shaders.getEqualizedInputBuffer(),
+                                                    frame_buffer->raw(),
                                                     input_block->dropout_data,
                                                     frame_buffer->data(),
-                                                    m_rescale, enable_non_linear, dropout_mode);
+                                                    m_rescale, dropout_mode);
         frame_buffer->data()->synchronizeForHostRead(*m_first_stage_command_buffer); // for disc code processing
         m_shaders.convertAudioSampleRate(*m_first_stage_command_buffer, frame_buffer->data());
 
@@ -269,23 +303,57 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
     // actually decode the second field.  For field 1, the same field will be shown again.
     // Always begin the batch here since it will wait for the first stage semaphore to complete
     // (or it won't be unsignaled)
+    // The displayed frame is c_lookahead reads behind the newest: until that
+    // slot has been read into, at the start of a run, there is nothing to show
+    // (and no audio to deliver, see below), and the call reports no field
+    const int d = c_lookahead;
+    const bool display_slot_read = m_frame_seek_generation[d] != c_no_frame_yet;
+    if (!display_slot_read)
+        out.decoded = false;
+
     m_second_stage_command_buffer->begin();
-    if (m_decode_video && (m_decode_all_fields || m_field_index == 0)) {
+    if (decode_video && display_slot_read && (m_decode_all_fields || m_field_index == 0)) {
         int decoded_field_index = m_decode_all_fields ? m_field_index : 1;
 
-        out.last_frame_buffer_input_offset = m_frame_buffers[0]->getInputOffset();
-        out.input_samples_per_muse_sample = m_frame_buffers[0]->getInputSamplesPerMuseSample();
+        out.last_frame_buffer_input_offset = m_frame_buffers[d]->getInputOffset();
+        out.input_samples_per_muse_sample = m_frame_buffers[d]->getInputSamplesPerMuseSample();
         out.field_parity = decoded_field_index;
 
-        m_shaders.decodeIntraField(*m_second_stage_command_buffer, m_frame_buffers[0]->get_field(decoded_field_index));
-        auto fields = vector<reference_wrapper<FieldBufferView>>{
-                m_frame_buffers[0]->get_field(decoded_field_index),
-                m_frame_buffers[1 - decoded_field_index]->get_field(1 - decoded_field_index),
-                m_frame_buffers[1]->get_field(decoded_field_index),
-                m_frame_buffers[2 - decoded_field_index]->get_field(1 - decoded_field_index),
-                m_frame_buffers[2]->get_field(decoded_field_index)};
+        // The frames on either side of the displayed one are its temporal
+        // neighbours only when the same seek read them: after a seek (and a
+        // position search's probes, which read frames from all over the disc
+        // into the ring) the first frames are decoded within themselves.  (A
+        // slot not yet read at the start of a run is left as it always was.)
+        auto other_seek = [this, d](int slot) {
+            return m_frame_seek_generation[slot] != c_no_frame_yet
+                   && m_frame_seek_generation[slot] != m_frame_seek_generation[d];
+        };
 
-        if (m_shaders.decodeInterFrameAndDetectMotion(*m_second_stage_command_buffer, fields, true)) {
+        // The click repair of the displayed frame, before anything reads it:
+        // a sample that departs from both its same-phase neighbours, the
+        // frames read c_lookahead before and after it, where those two agree
+        // (see repair_clicks_find.comp).  Only when the whole ring was read by
+        // the one seek: a slot not yet read holds nothing the test can use
+        bool ring_of_one_seek = true;
+        for (int slot = 0; slot < c_ring_size; slot++)
+            ring_of_one_seek = ring_of_one_seek && m_frame_seek_generation[slot] == m_frame_seek_generation[d];
+        if (controls.click_repair && input_block != nullptr && m_field_index == 0 && ring_of_one_seek) {
+            m_shaders.repairClicks(*m_second_stage_command_buffer,
+                                   m_frame_buffers[d]->raw(), m_frame_buffers[0]->raw(), m_frame_buffers[2 * d]->raw(),
+                                   m_frame_buffers[d]->data(), m_frame_buffers[0]->data(), m_frame_buffers[2 * d]->data(),
+                                   m_rescale);
+        }
+
+        m_shaders.decodeIntraField(*m_second_stage_command_buffer, m_frame_buffers[d]->get_field(decoded_field_index));
+        auto fields = vector<reference_wrapper<FieldBufferView>>{
+                m_frame_buffers[d]->get_field(decoded_field_index),
+                m_frame_buffers[d + 1 - decoded_field_index]->get_field(1 - decoded_field_index),
+                m_frame_buffers[d + 1]->get_field(decoded_field_index),
+                m_frame_buffers[d + 2 - decoded_field_index]->get_field(1 - decoded_field_index),
+                m_frame_buffers[d + 2]->get_field(decoded_field_index)};
+
+        const bool neighbours_match = !other_seek(d + 1) && !other_seek(d + 2);
+        if (neighbours_match && m_shaders.decodeInterFrameAndDetectMotion(*m_second_stage_command_buffer, fields, true)) {
             m_log.debug(eVideo, std::format("Field {} inter-frame interpolation success", decoded_field_index));
             m_shaders.combineStillAndMovingParts(*m_second_stage_command_buffer,
                                                  field_interpolation_mode == FieldInterpolationMode::eForceIntraField,
@@ -293,7 +361,7 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
                                                  decoded_field_index,
                                                  output_yuv);
         } else {
-            m_log.warn(eVideo, std::format("Field {} inter-frame interpolation failed -- using intra-field interpolation", decoded_field_index));
+            m_log.debug(eVideo, std::format("Field {} inter-frame interpolation failed -- using intra-field interpolation", decoded_field_index));
             m_shaders.combineStillAndMovingParts(*m_second_stage_command_buffer, /* force field only */ true, /* force inter frame only */ false,
                                                  decoded_field_index, output_yuv);
         }
@@ -304,22 +372,57 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
 
     if (input_block != nullptr) {
         m_frame_buffers[0]->processDiscCode();
+        if (controls.record_signature && !controls.metadata_only) {
+            // The luminance samples of the two fields (lines 47-562 and
+            // 609-1124, samples 107-480) of the frame buffer the disc code is
+            // read from: rescaled to digital levels, de-emphasized, and with
+            // the transmission gamma undone when that stage is on
+            const disc_signature::FieldGeometry geometry{
+                    MUSE_TOTAL_WIDTH, {46, 608}, MUSE_BUF_HEIGHT, 106, MUSE_Y_BUF_WIDTH};
+            disc_signature::Frame &signature = out.signature.emplace();
+            disc_signature::computeBlocks(m_frame_buffers[0]->data()->data<uint16_t>(), geometry, signature.blocks);
+            signature.setDiscInfo(m_frame_buffers[0]->getDiscCode().get(), 30, 1);
+        }
     }
 
-    if (m_decode_audio && m_field_index == 0) {
-        if (efm_audio && input_block != nullptr) {
+    if (decode_audio && m_field_index == 0) {
+        // Each wanted track decodes into a TrackAudio; the played one's is
+        // then the field's audio, and both go to track_audio when both are wanted
+        std::optional<TrackAudio> efm, muse;
+        if ((efm_audio || both_tracks) && input_block != nullptr) {
+            efm.emplace(TrackAudio{AudioTrack::eEfm, MODE_EFM, {}, {}});
             auto raw = m_efm_decoder.decode(input_block->efm_data, m_frame_no % 30 == 0);
             for (const auto &s : m_efm_pcm_processor.processSamples(raw, m_efm_decoder.preEmphasis())) {
-                if (out.audio_sample_count >= MAX_AUDIO_OUTPUT_SAMPLES) break;
-                out.audio_samples[out.audio_sample_count].samples[0] = s.samples[0];
-                out.audio_samples[out.audio_sample_count].samples[1] = s.samples[1];
-                out.audio_samples[out.audio_sample_count].samples[2] = 0;
-                out.audio_samples[out.audio_sample_count].samples[3] = 0;
-                out.audio_sample_count++;
+                if (efm->samples.size() >= MAX_AUDIO_OUTPUT_SAMPLES) break;
+                efm->samples.push_back(AudioFrame{{s.samples[0], s.samples[1]}});
             }
-            out.audio_mode = MODE_EFM;
-        } else // MUSE audio
-            m_audio_decoder.decodeFrame(m_frame_no, m_shaders.getAudioData(), &out.audio_mode, &out.audio_sample_count, out.audio_samples);
+        }
+        if (!efm_audio || both_tracks) {
+            muse.emplace(TrackAudio{AudioTrack::eDefault, MODE_UNKNOWN, {}, {}});
+            static_assert(MAX_AUDIO_OUTPUT_SAMPLES <= 2048);
+            AudioFrame samples[MAX_AUDIO_OUTPUT_SAMPLES];
+            int count = 0;
+            m_audio_decoder.decodeFrame(m_frame_no, m_shaders.getAudioData(), &muse->mode, &count, samples);
+            muse->samples.assign(samples, samples + count);
+        }
+        // This read's audio joins the hold; the audio delivered now is the
+        // displayed frame's, decoded c_lookahead reads ago (nothing until the
+        // hold has filled, when nothing is displayed either)
+        m_held_audio.push_back(HeldAudio{std::move(muse), std::move(efm)});
+        if ((int)m_held_audio.size() > c_lookahead) {
+            HeldAudio held = std::move(m_held_audio.front());
+            m_held_audio.pop_front();
+            const auto &played = efm_audio ? held.efm : held.muse;
+            if (played) {
+                out.audio_mode = played->mode;
+                out.audio_sample_count = (int)played->samples.size();
+                std::copy(played->samples.begin(), played->samples.end(), out.audio_samples);
+            }
+            if (both_tracks) {
+                if (held.muse) out.track_audio.push_back(std::move(*held.muse));
+                if (held.efm) out.track_audio.push_back(std::move(*held.efm));
+            }
+        }
     }
 
     if (input_block != nullptr)
@@ -334,16 +437,23 @@ bool MuseDecoder::next(const DecodeControls &controls, DecodedField &out) {
     auto t1 = chrono::high_resolution_clock::now();
     long time_us = chrono::duration_cast<chrono::microseconds>(t1 - t0).count();
     m_total_elapsed_time_us += time_us;
-    m_log.info(ePerformance, std::format("Field {} elapsed time {} ms; {} ms/frame",
+    m_log.info(ePerformance, std::format("Field {} elapsed time {} ms; {} ms/frame; input wait {:.1f} ms",
                                          m_field_index, time_us / 1000,
-                                         m_frame_no != 0 ? m_total_elapsed_time_us / 1000 / m_frame_no : -1));
+                                         m_frame_no != 0 ? m_total_elapsed_time_us / 1000 / m_frame_no : -1,
+                                         input_wait_us / 1000.0));
 
     if (input_status == InputStatus::eBuffersFilled)
         m_field_index = 0; // skip second field -- next field will be from the next frame
     else
         m_field_index = (m_field_index + 1) % 2;
 
-    out.disc_info = m_frame_buffers[0]->getDiscCode();
+    // The displayed frame's disc code, c_lookahead frames behind the read.  A
+    // probe reports the frame just read instead: it is what the seek produced,
+    // and waiting for it to move up would multiply the probe's cost
+    const int reported = controls.metadata_only ? 0 : c_lookahead;
+    out.disc_info = m_frame_buffers[reported]->getDiscCode();
+    out.disc_info_input_offset = m_frame_buffers[reported]->getInputOffset();
+    out.seek_generation = m_frame_seek_generation[reported];
 
     return true;
 }
@@ -354,14 +464,14 @@ Decoder::SourceDimensions MuseDecoder::getSourceDimensions() const {
 
 std::optional<Decoder::PixelFileOffsets> MuseDecoder::computePixelFileOffsets(
         int field_x, int field_y, int field_parity,
-        long buffer_file_offset, double input_samples_per_muse_sample) const {
-    long field_start = buffer_file_offset // start of sound data
-            + (long)((field_parity ? 565 : 2) * MUSE_TOTAL_WIDTH * input_samples_per_muse_sample);
+        int64_t buffer_file_offset, double input_samples_per_muse_sample) const {
+    int64_t field_start = buffer_file_offset // start of sound data
+            + (int64_t)((field_parity ? 565 : 2) * MUSE_TOTAL_WIDTH * input_samples_per_muse_sample);
     PixelFileOffsets r;
     r.field_start = field_start;
-    r.y  = field_start + (long)(input_samples_per_muse_sample * ((field_y + 44) * MUSE_TOTAL_WIDTH + (field_x + 106)));
-    r.cr = field_start + (long)(input_samples_per_muse_sample * ((field_y + 40) / 2 * 2) * MUSE_TOTAL_WIDTH + field_x / 4 + 11);
-    r.cb = field_start + (long)(input_samples_per_muse_sample * ((field_y + 40) / 2 * 2 + 1) * MUSE_TOTAL_WIDTH + field_x / 4 + 11);
+    r.y  = field_start + (int64_t)(input_samples_per_muse_sample * ((field_y + 44) * MUSE_TOTAL_WIDTH + (field_x + 106)));
+    r.cr = field_start + (int64_t)(input_samples_per_muse_sample * ((field_y + 40) / 2 * 2) * MUSE_TOTAL_WIDTH + field_x / 4 + 11);
+    r.cb = field_start + (int64_t)(input_samples_per_muse_sample * ((field_y + 40) / 2 * 2 + 1) * MUSE_TOTAL_WIDTH + field_x / 4 + 11);
     return r;
 }
 

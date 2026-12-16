@@ -4,6 +4,7 @@
 #ifndef AC3RF_EFM_DECODE_EFMDEMODULATOR_H
 #define AC3RF_EFM_DECODE_EFMDEMODULATOR_H
 
+#include <atomic>
 #include <string>
 #include <cstdint>
 
@@ -29,6 +30,19 @@ public:
     // The largest power-of-two decimation that keeps the decimated sample rate above 8 MHz.
     static int defaultLog2Decimation(double input_sample_frequency);
 
+    // Adaptive FIR filter size in the timing recovery (0 disables the filter).
+    // May be called from any thread; the change takes effect at the start of
+    // the next demodulate() call, and adaptiveFilterSize() reports the size
+    // requested so far.
+    void setAdaptiveFilterSize(int size) { m_adaptive_filter_size = size; }
+    // Bit rate source of the timing recovery (see TimingRecovery::RateSource); applied at the next block
+    void setRateSource(TimingRecovery::RateSource source) { m_rate_source = source; }
+    // Test aid: add white Gaussian noise of this standard deviation (input
+    // sample units) to the input before demodulation, to degrade a clean
+    // capture reproducibly
+    void setTestNoise(float sigma) { m_test_noise_sigma = sigma; }
+    [[nodiscard]] int adaptiveFilterSize() const { return m_adaptive_filter_size; }
+
 private:
     static IirFilter<5> *makeEllipticLowpassFilter(double Fs);
 
@@ -45,6 +59,11 @@ private:
     std::vector<float> m_filtered_input;
 
     TimingRecovery m_timing_recovery;
+    std::atomic<int> m_adaptive_filter_size;
+    std::atomic<TimingRecovery::RateSource> m_rate_source;
+    float m_test_noise_sigma = 0;
+    std::vector<float> m_noisy_input;
+    uint64_t m_noise_state = 0x9E3779B97F4A7C15ull;
 
     int m_timing_log_period;
     int m_timing_blocks = 0;

@@ -4,6 +4,7 @@
 #ifndef MUSECPP_AUDIODECODER_H
 #define MUSECPP_AUDIODECODER_H
 
+#include <cstdint>
 #include <array>
 #include <deque>
 #include <map>
@@ -13,6 +14,7 @@
 #include "bch/BchDecoder.h"
 #include "AudioChannelDecoder.h"
 #include "AudioDefs.h"
+#include "efm/concealment/ErasureConcealer.h"
 
 class Logger;
 
@@ -22,6 +24,12 @@ public:
     AudioDecoder(const AudioDecoder &) = delete;
     void operator=(const AudioDecoder &) = delete;
 
+
+    // Forgets the bit stream: the deinterleaver, the block queue and the
+    // sync lock.  For a seek, after which the bits in the deinterleaver
+    // belong to another place on the disc; what the decoder has learnt (the
+    // symbol positions, the mode) is kept
+    void reset();
 
     // output samples are written to the first two or all four channels depending on the detected mode
     void decodeFrame(int frame_no,
@@ -43,7 +51,7 @@ private:
     Logger &m_log;
     bool m_deinterleave_data[c_deinterleave_buffer_size];
     int m_deinterleave_buffer_start; // start of circular buffer
-    int m_total_deinterleaved_bits;
+    int m_deinterleave_fill_bits; // bits taken in so far, counted only until the deinterleaver is full
     int m_q;
 
     int m_consecutive_failed_syncs;
@@ -64,6 +72,16 @@ private:
     AModeChannelDecoder aModeChannel4Decoder;
     BModeChannelDecoder bModeChannel1Decoder;
     BModeChannelDecoder bModeChannel2Decoder;
+
+    // Erasure concealment of the decoded PCM, as the EFM track has: one
+    // concealer per channel pair (1-2, and 3-4 in mode A)
+    std::unique_ptr<ErasureConcealer> m_concealers[2];
+    // Since the last statistics line
+    int m_samples_decoded;
+    int m_samples_erased;
+    int m_blocks_without_sync;
+    int m_rows_uncorrectable;
+    int m_range_words_uncorrectable;
 
     long m_total_time_us;
 };

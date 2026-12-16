@@ -4,10 +4,14 @@
 #ifndef MUSECPP_VULKANMANAGER_H
 #define MUSECPP_VULKANMANAGER_H
 
-#define GLFW_INCLUDE_VULKAN
+#include <cstdint>
 #include <string>
 #include <optional>
-#include <GLFW/glfw3.h>
+#include <atomic>
+#include <memory>
+#include <vulkan/vulkan.hpp>
+struct SDL_Window;
+
 #include "Size.h"
 #include "VulkanBuffer.h"
 #include "CommandBuffer.h"
@@ -20,11 +24,20 @@ namespace musevk {
     class VulkanManager {
     public:
         explicit VulkanManager(Logger &log);
+        ~VulkanManager();
         VulkanManager(VulkanManager &other) = delete;
         void operator=(const musevk::VulkanManager &) = delete;
 
-        void initVulkan(GLFWwindow *window, bool no_sync);
+        void initVulkan(SDL_Window *window, bool no_sync);
+        // Idempotent, and safe after a partial initVulkan().  Everything created
+        // on this manager's device must already be gone: the explicit teardown
+        // path calls this once that holds, and the destructor is the backstop.
         void cleanup();
+        // Whether the device still exists, for the destructors of objects created
+        // on it: false means the object outlived cleanup() -- an ownership mistake,
+        // reported there -- and there is nothing left for the destructor to do.
+        // `who` names the caller in the message logged once per such destructor.
+        bool deviceAlive(const char *who);
 
         Logger &getLogger() { return m_log; }
         vk::PhysicalDevice &getPhysicalDevice() { return m_physical_device; }
@@ -93,12 +106,14 @@ namespace musevk {
         };
         const std::vector<const char *> c_instance_extensions = {
 //                VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME,
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(MUSELD_VULKAN_NO_LOADER)
+                // The loader's portability extension: MoltenVK itself (linked
+                // in on tvOS) does not know it and refuses the instance
                 VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME,
 #endif
         };
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(MUSELD_VULKAN_NO_LOADER)
         vk::InstanceCreateFlagBits c_instance_create_flags = vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR;
 #else
         vk::InstanceCreateFlagBits c_instance_create_flags = {};
@@ -119,9 +134,11 @@ namespace musevk {
         const bool enableValidationLayers = true;
 #endif
         Logger &m_log;
-        GLFWwindow *m_window;
+        SDL_Window *m_window;
+        void *m_metal_view = nullptr; // Apple: the SDL_MetalView the surface is made from
         bool m_no_sync;
         std::unique_ptr<MemoryAllocator> m_memory_allocator;
+        std::atomic<bool> m_device_gone_reported{false};
 
         vk::Instance m_instance;
         vk::DebugUtilsMessengerEXT m_debug_messenger;

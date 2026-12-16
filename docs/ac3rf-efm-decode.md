@@ -1,6 +1,7 @@
 # ac3rf-efm-decode — CLI Reference
 
-`ac3rf-efm-decode` decodes EFM CD audio and AC3-RF surround audio from laserdisc RF captures.
+`ac3rf-efm-decode` decodes EFM CD audio, AC3-RF surround audio, and the analog FM stereo audio
+from laserdisc RF captures.
 It is also a reusable C++ library; see `player/src/` for the library source.
 
 For a detailed explanation of how AC3-RF decoding works, see [ac3rf-decoding.md](ac3rf-decoding.md).
@@ -13,8 +14,10 @@ ac3rf-efm-decode [options] <input_file>
 
 Multiple input files can be given and are processed in order; each file uses the most recent
 input format, sample rate, and output settings, so options can appear between filenames.
-Input is read from stdin if no filename is given (the input format must then be specified
-explicitly). Output is written to stdout by default.
+Input is read from stdin if no filename is given, or if the filename is `-` (the input format
+must then be specified explicitly). An input name may also be an `http://` URL, read with range requests from a web
+server that supports them, or `udp://[address]:port` for the live ethadc capture stream (see
+the museld reference). Output is written to stdout by default.
 
 `--version` prints the build version (the output of `git describe --always --dirty` at build
 time); `--help` lists all options.
@@ -24,10 +27,11 @@ time); `--help` lists all options.
 | Option | Description                                                                       |
 |---|-----------------------------------------------------------------------------------|
 | `--ac3` | Decode AC3-RF surround audio (the default when no mode option is given)           |
+| `--analog` | Decode the analog FM stereo audio from an NTSC RF capture (carriers at 2.3011 and 2.8125 MHz) |
 | `--efm` | Decode EFM baseband audio (as captured from the EFM output of some players)       |
-| `--efm-rf` | Decode EFM from RF input (runs bandpass + envelope detection before EFM decoding) |
+| `--efm-rf` | Decode EFM from a laserdisc RF capture: a 1.7 MHz lowpass removes the analog audio and video carriers and the player's EFM equalizer (the Sony HIL-C1's) corrects the LD channel before decoding. Not for a CD's RF: that is already equalized, so use `--efm` |
 | `--efm-t-values` | Decode EFM T-values from ld-decode (raw run-length encoded EFM symbols; implies u8 input) |
-| `--resample <Hz>` | Resample input to the target frequency and write raw u8 output (no audio decoding; mostly a development tool) |
+| `--resample <Hz>` | Resample input to the target frequency and write raw u8 output, rescaled from the input's width (no audio decoding; a 4-point interpolator, so mostly a development tool) |
 
 ## Input format
 
@@ -39,14 +43,15 @@ time); `--help` lists all options.
 | `--duration <seconds>` | Stop after decoding this many seconds of audio |
 
 Format is auto-detected from the filename extension (`.u8`, `.s8`, `.u16`, `.s16`,
-`.u16be`, `.s16be`, `.lds`, `.flac`, `.flac.ldf`, `.ldf`) when no format flag is given.
+`.u16be`, `.s16be`, `.lds`, `.flac`, `.flac.ldf`, `.ldf`, `.oga`, `.ogg`) when no format flag is given.
 
 `lds` and `ldf` are the file formats used by the [ld-decode](https://github.com/happycube/ld-decode)
 toolchain: `lds` files contain 10-bit samples packed so that four samples occupy five bytes, and
 `ldf` files contain 16-bit samples compressed with FLAC inside an Ogg container. `flac` files
-contain 8- or 16-bit samples in plain FLAC. Some `.ldf` files in the wild are plain FLAC rather
-than FLAC-in-Ogg; those need an explicit `--input-format flac` (run `file` on the file to find out
-which kind it is).
+contain 8-, 10- or 16-bit samples in plain FLAC (any width up to 16 bits is read). The extensions are not used consistently in the
+wild (plain FLAC `.ldf` files exist), so the container is read from the file's first bytes
+whichever of `flac` or `ldf` the name or `--input-format` says; the hint only decides a stream
+that starts with neither signature.
 
 Seeking in FLAC input only works if the file contains a seek table in its metadata; one can be
 added with the `flac` tool (e.g. `--seekpoint=100x` for 100 evenly spaced seek points).
@@ -56,9 +61,13 @@ added with the `flac` tool (e.g. `--seekpoint=100x` for 100 evenly spaced seek p
 | Option | Description |
 |---|---|
 | `--decimation <n>` | Log₂ of the decimation factor applied before EFM decoding; decimation makes decoding faster. Default: the highest decimation that keeps the sample rate before the fractional resampler above 8 MHz. |
-| `--adaptive-filter-size <n>` | Adaptive FIR filter size for the EFM signal. Default 3; 0 disables adaptive filtering. Values over 15 are probably overkill, but try 9 or 11 if a distorted input signal causes many errors. |
+| `--adaptive-filter-size <n>` | Adaptive FIR filter size for the EFM signal. Default 31; 0 disables adaptive filtering. A short filter cannot correct a poorly equalized eye (the EFM of an old player, or a CD's RF, which a laserdisc player's equalizer does not fit), and sizes between about 5 and 23 adapt noisily enough to fail more C1 words than either end on good discs, so use 31 or more, or 3 for the minimum. |
+| `--efm-timing <mode>` | Bit rate source of the EFM timing recovery. `sync` (default): the rate is measured from the spacing of the frame sync patterns and the loop's integrator is held within ±1500 ppm of it, so biased timing errors on a noisy or spinning-up input cannot run the clock away. `pll`: the classic second-order loop alone. |
+| `--c1-strategy <mode>` | How much the C1 Reed-Solomon stage may correct: `c1` (default; one error or two erasures, otherwise the word is erased for C2), `c2` (also three erasures and two errors), `max` (two errors, no erasure decoding) or `gated` (two errors, accepted only where the slicer was unsure, see `--c1-gate`). Beyond `c1` a wrong correction can slip through to C2. |
+| `--c1-gate <n>` | With `--c1-strategy gated`: a two-error correction is accepted only if both corrected symbols rank among the n least reliable of the word's 32 (a single-error correction among the 2n least reliable). Default 8. |
 | `--error-concealment <mode>` | Erasure concealment strategy: `none`, `repeat` (repeat previous sample), `li` (linear interpolation), `ar` (autoregressive), `sar` (slower, more advanced autoregressive). Default: `ar`. |
 | `--simd` / `--no-simd` | Enable or disable SIMD (AVX/NEON) FIR filtering. Enabled by default on supported hardware. |
+| `--cx` | Apply CX noise reduction expansion to the analog audio. There is no video decode here to read the CX flag from the VBI, so choose based on the disc (most discs from the mid-80s on use CX). |
 
 When decoding DTS audio, turn concealment off (`--error-concealment none`): the computed
 concealment values are likely worse than the values at erasure positions, which are sometimes
@@ -70,8 +79,17 @@ correct.
 |---|-----------------------------------------------------------------------------------------------------------------|
 | `--output-filename <file>` | Write decoded audio to this file instead of stdout. Use `-` to select stdout explicitly. |
 
-Output is raw signed 16-bit little-endian stereo PCM at 44.1 kHz (EFM) or 
-a 48 kHz AC3 bitstream (after AC3-RF decoding).
+Output is raw signed 16-bit little-endian stereo PCM at 44.1 kHz (EFM), stereo PCM at
+48 kHz (analog), or a 48 kHz AC3 bitstream (after AC3-RF decoding).
+
+The analog decoder squelches a channel whose FM carrier is missing or unreadable — on discs
+with AC3-RF the analog right channel is replaced by the AC3 carrier, so only the left
+(usually mono or a commentary track) plays.
+
+The analog output level is calibrated 10 dB below the deviation clamp
+(`AnalogAudioDemodulator::c_output_level`), which puts the same program at the same
+loudness as the disc's EFM track; full ±100 kHz deviation would clip mildly, but real
+discs stay well below it.
 
 Output is never written to a terminal: if stdout is a tty, the program refuses to run unless
 stdout is forced with `--output-filename -`. When several input files are processed with the same
@@ -84,16 +102,20 @@ output file in effect, the output is appended.
 | `--log <level>` | Log verbosity: 0=off, 1=error, 2=warn, 3=info, 4=debug |
 | `--log-filename <file>` | Write log output to this file instead of stderr |
 | `--reclock-debug-filename <file>` | Write EFM timing recovery debug data to file |
+| `--symbol-debug-filename <file>` | Write one 24-float record per EFM symbol slot: the table result, the ML estimate with its runner-up and scores, and the sliced samples, for scoring the symbol decisions against a known stream (`ldstack efmscore`). Slows decoding: the estimate then runs on every symbol. |
+| `--concealment-debug-filename <file>` | Write six int16 per output sample: the decoded L/R, the concealed L/R and the erasure flags, to tell concealed samples from decoded ones when scoring the output against a known recording. |
+| `--test-noise <sigma>` | Test aid: add white Gaussian noise of this standard deviation (input sample units) before EFM demodulation, to degrade a clean capture reproducibly. |
 | `--t-values-output-filename <file>` | Write EFM t-values (run lengths between NRZI transitions) as one unsigned byte per value — the same format as ld-decode `.efm` files. Values are kept in the EFM-legal range 3–11 without changing the total bit count (short runs are merged into the next run, long dropout runs are split into legal chunks), so consumers never lose 588-bit frame alignment. |
 | `--circ-debug-filename <file>` | Write the CIRC decoder's frame-by-frame debug dump (data and erasure flags before and after C1 and C2) to a text file. |
 
-The reclock debug file contains binary float pairs: the first float in each pair is the symbol
-sample used by the Mueller-Müller timing detector, the second is the computed timing error. It can
+The reclock debug file contains binary float triples: the symbol sample used by the Mueller-Müller
+timing detector, the computed timing error, and the loop's step adjustment as a fraction of the
+nominal step. It can
 be plotted with e.g. gnuplot:
 
 ```
-s=1861950; l=200; plot "reclock.bin" binary format="%float%float" every ::s::(s+l) using ($1) with linespoints, \
-  "" binary format="%float%float" every ::s::(s+l) using ($2*1-1) with points
+s=1861950; l=200; plot "reclock.bin" binary format="%float%float%float" every ::s::(s+l) using ($1) with linespoints, \
+  "" binary format="%float%float%float" every ::s::(s+l) using ($2*1-1) with points
 ```
 
 ## Examples
@@ -174,40 +196,20 @@ Write EFM timing recovery debug data for analysis in Octave/Python:
 ac3rf-efm-decode --efm-rf --reclock-debug-filename reclock.bin capture.u8 > /dev/null
 ```
 
+### Analog audio
+
+Decode the analog stereo audio from an NTSC RF capture and play it (macOS):
+
+```bash
+ac3rf-efm-decode --analog --cx capture.ldf | ffplay -f s16le -ar 48000 -ch_layout stereo -i pipe:
+```
+
 ### Resampling
 
 Resample a 62.5 MHz capture to 40 MHz (the output is raw u8):
 
 ```bash
 ac3rf-efm-decode --sample-freq 62500000 --resample 40e6 capture.u8 > resampled.u8
-```
-
-## Python bindings
-
-The `ac3rf` Python module exposes `Ac3RfDemodulator` and `Ac3Decoder` for use in scripts and
-notebooks. nanobind is fetched automatically at build time; Python 3.8+ is required.
-
-```bash
-cmake -DCMAKE_BUILD_TYPE=Release -S player -B player/build-release
-cmake --build player/build-release
-# Add the build dir to PYTHONPATH so Python can find the module:
-export PYTHONPATH=player/build-release/python
-```
-
-Basic usage:
-
-```python
-import ac3rf
-import numpy as np
-
-logger = ac3rf.StreamLogger(ac3rf.StreamLogger.LOG_WARN)
-demod = ac3rf.Ac3RfDemodulator(logger, 40e6, 65536, ac3rf.simd_supported())
-decoder = ac3rf.Ac3Decoder(logger)
-
-# Feed float32 samples; call repeatedly as data arrives
-samples = np.frombuffer(open("capture.u8", "rb").read(), dtype=np.uint8).astype(np.float32) - 128
-symbols = demod.demodulate_to_symbols(samples)
-ac3_blocks = decoder.decode_symbols(symbols)   # list of bytes, one per 1536-byte AC3 sync frame
 ```
 
 ## Author and License

@@ -1,6 +1,7 @@
 // Copyright 2025-2026 Staffan Ulfberg
 // This file is licensed under the provisions of the GNU General Public License v3 or later (see gpl-3.0.txt)
 
+#include <cstdint>
 #include <algorithm>
 #include <cmath>
 #include "EfmPcmProcessor.h"
@@ -25,9 +26,9 @@ IirFilter<2> EfmPcmProcessor::makeDeemphasisFilter() {
 }
 
 EfmPcmProcessor::EfmPcmProcessor(Logger &log,
-        ErasureConcealer::ConcealmentImplementation impl)
+        ErasureConcealer::ConcealmentImplementation impl, std::optional<std::string> concealment_debug_filename)
     : m_pop_detector(log),
-      m_concealer(ErasureConcealer::create(impl, log, std::nullopt)),
+      m_concealer(ErasureConcealer::create(impl, log, std::move(concealment_debug_filename))),
       m_deemphasis{{makeDeemphasisFilter(), makeDeemphasisFilter()}} {}
 
 EfmPcmProcessor::~EfmPcmProcessor() = default;

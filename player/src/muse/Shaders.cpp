@@ -1,6 +1,7 @@
 // Copyright 2023-2026 Staffan Ulfberg
 // This file is licensed under the provisions of the GNU General Public License v3 or later (see gpl-3.0.txt)
 
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <memory>
@@ -18,19 +19,20 @@ Shaders::Shaders(Logger &log, std::string const &executable_dir, VulkanManager &
   m_vulkan_manager(manager),
   m_equalizer_taps_buffer(make_shared<VulkanBuffer>(manager, Size(c_equalizer_num_taps, 1), sizeof(float),
                                                     vk::BufferUsageFlagBits::eStorageBuffer, eHostWrite)),
-  m_equalized_input_buffer(createMuseBuffer(MUSE_TOTAL_HEIGHT, MUSE_TOTAL_WIDTH)),
   m_non_linear_processed_buffer(createMuseBuffer(MUSE_TOTAL_HEIGHT, MUSE_TOTAL_WIDTH)),
   m_interpolated32_buffer(createMuseBuffer(MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH * 2)),
   m_field_Y_buffer(createMuseBuffer(MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH * 3)),
   m_field_r_buffer(createMuseBuffer(MUSE_BUF_HEIGHT / 2, MUSE_Y_BUF_WIDTH / 2)),
   m_field_b_buffer(createMuseBuffer(MUSE_BUF_HEIGHT / 2, MUSE_Y_BUF_WIDTH / 2)),
+  m_field_r_h_buffer(createMuseBuffer(MUSE_BUF_HEIGHT / 2, MUSE_Y_BUF_WIDTH * 3)),
+  m_field_b_h_buffer(createMuseBuffer(MUSE_BUF_HEIGHT / 2, MUSE_Y_BUF_WIDTH * 3)),
   m_inter_frame_Y_buffer(createMuseBuffer(MUSE_BUF_HEIGHT * 2, MUSE_Y_BUF_WIDTH * 3)),
   m_inter_frame_r_buffer(createMuseBuffer(MUSE_BUF_HEIGHT * 2, MUSE_Y_BUF_WIDTH)),
   m_inter_frame_b_buffer(createMuseBuffer(MUSE_BUF_HEIGHT * 2, MUSE_Y_BUF_WIDTH)),
   m_current_movement_buffer_index(0),
   m_movement_buffers({ createMuseBuffer(MUSE_BUF_HEIGHT * 2, MUSE_Y_BUF_WIDTH * 3),
                        createMuseBuffer(MUSE_BUF_HEIGHT * 2, MUSE_Y_BUF_WIDTH * 3) }),
-  m_movement_edge_buffer(createMuseBuffer(MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH)),
+  m_movement_diff1_buffer(createMuseBuffer(MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH)),
   m_movement_coring_buffer(createMuseBuffer(MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH)),
   m_movement_enlarged_buffer(createMuseBuffer(MUSE_BUF_HEIGHT, MUSE_Y_BUF_WIDTH)),
   m_image_out(make_unique<VulkanImage>(m_vulkan_manager,
@@ -42,20 +44,6 @@ Shaders::Shaders(Logger &log, std::string const &executable_dir, VulkanManager &
                                           vk::BufferUsageFlagBits::eStorageBuffer, eHostRead)),
   m_image_V_out(make_unique<VulkanBuffer>(m_vulkan_manager, Size(MUSE_Y_BUF_WIDTH * 3 / 2, MUSE_BUF_HEIGHT * 2 / 2), 2,
                                           vk::BufferUsageFlagBits::eStorageBuffer, eHostRead)),
-  m_diamond_filter_buffer(VulkanUtil::createDeviceBufferFloatsAsHalfFloats(m_vulkan_manager, command_pool,
-          Size(7, 7), // Notice the total size should not be larger than the workgroup size!
-          { // Filter taken from "Perfect reconstruction filter banks for HDTV representation and coding",
-            // Martin VETTERLI, Jelena KOVAČEVIĆ, Didier J. LEGALL, Signal Processing: Image Communication 2 (1990) 349-363.
-            // Notice we really only use half of the coefficients -- if we were to compute the filter response
-            // for a point on the sampling grid, we would get the center coefficient (0.5) and then only zeros.
-            0.000000, 0.000000, 0.000000, 0.001953, 0.000000, 0.000000, 0.000000,
-            0.000000, 0.000000, -0.017578, 0.000000, -0.017578, 0.000000, 0.000000,
-            0.000000, -0.017578, 0.000000, 0.158203, 0.000000, -0.017578, 0.000000,
-            0.001953, 0.000000, 0.158203, 0.500000, 0.158203, 0.000000, 0.001953,
-            0.000000, -0.017578, 0.000000, 0.158203, 0.000000, -0.017578, 0.000000,
-            0.000000, 0.000000, -0.017578, 0.000000, -0.017578, 0.000000, 0.000000,
-            0.000000, 0.000000, 0.000000, 0.001953, 0.000000, 0.000000, 0.000000,
-          })),
   m_filter_2_to_3_buffer(VulkanUtil::createDeviceBufferFloatsAsHalfFloats(m_vulkan_manager, command_pool,
           Size(23),
           {
@@ -67,12 +55,39 @@ Shaders::Shaders(Logger &log, std::string const &executable_dir, VulkanManager &
                   -0.048220863875547020, -0.048790425225316521, -0.022812544748930134, 0.009264361317176931,
                   0.029017564543303277, 0.028343512638849419, 0.011535573644165619
           })),
+  m_filter_4_to_3_video_buffer(VulkanUtil::createDeviceBufferFloatsAsHalfFloats(m_vulkan_manager, command_pool,
+          Size(31),
+          {
+                  // The still path's conversion of the inter-frame luma from 32.4 to 24.3 MHz
+                  // (makeFieldFromConsecutiveFrames) is the MUSE standard's "12 MHz filter
+                  // including the sample-rate conversion": the NHK book's Table 4.1, the assumed
+                  // decoder filter the encoder's own 12 MHz filter is matched to, 31 taps on the
+                  // 97.2 MHz unit clock this shader runs at (3x the input), symmetric about the
+                  // centre, normalised here to unity (the book's taps sum to 3.03).  It is not
+                  // flat: +1.6 dB at 6 MHz, +3.2 dB at 8, +3 at 10, -1.2 at 12.15, -33 at 16.2,
+                  // and the response rises again above 16 MHz, which the book accepts since the
+                  // encoder removed what was there.  Until 2026-11-17 this was a flat 37-tap
+                  // weighted-least-squares design (pass band to 0.125 of the rate, stop band
+                  // from 0.167), steeper than the standard's and without its peaking, so the
+                  // cascade with the encoder was a little soft above 6 MHz.  The ringing seen
+                  // two to three pixels before a sharp edge is not this filter's: it is in the
+                  // signal once the standard de-emphasis is applied (the encoder's emphasis is
+                  // an approximate inverse of it), and stayed the same with either filter.
+                  0.000713329, -0.001319991, -0.004909967, -0.004023307,
+                  0.014723235, 0.042666382, 0.048396344, 0.007259952,
+                  -0.058899607, -0.084219439, -0.068762875, -0.031666456,
+                  0.030419797, 0.146005693, 0.288294745, 0.350644329,
+                  0.288294745, 0.146005693, 0.030419797, -0.031666456,
+                  -0.068762875, -0.084219439, -0.058899607, 0.007259952,
+                  0.048396344, 0.042666382, 0.014723235, -0.004023307,
+                  -0.004909967, -0.001319991, 0.000713329
+          })),
   m_filter_4_to_3_buffer(VulkanUtil::createDeviceBufferFloatsAsHalfFloats(m_vulkan_manager, command_pool,
           Size(65),
           {
                   // cutoff 0.135, transition 0.035, sample freq 1, Kaiser window: 65 coeffs.
-                  // This is quite a few taps, but the filter is only used for the audio signal so
-                  // performance doesn't matter much.
+                  // This is quite a few taps, but the filter is only used for the audio signal
+                  // (since 2026-10; the video has its own above) so performance doesn't matter much.
                   // Notice that, when doing 4 to 3 sample rate down conversion, one would normally want
                   // to have a lowpass filter that suppresses everything under 0.125 times the sample
                   // rate before the final 4:1 decimation.  However, in this case we know that there are
@@ -100,56 +115,70 @@ Shaders::Shaders(Logger &log, std::string const &executable_dir, VulkanManager &
           })),
   m_audio_data(createMuseBuffer(88, MUSE_TOTAL_WIDTH * 3 / 4, eHostRead))
 {
-    m_apply_equalizer_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_apply_equalizer_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "apply_equalizer",
             {eBuffer, eBuffer, eBuffer}, sizeof(uint32_t),
             VulkanUtil::loadSpirv(executable_dir, "apply_equalizer.comp"),
             Size(MUSE_TOTAL_WIDTH * MUSE_TOTAL_HEIGHT, 1, 1)));
-    m_apply_rescale_and_non_linear_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_apply_rescale_and_non_linear_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "apply_rescale_and_non_linear",
-            {eBuffer, eBuffer}, sizeof(float) * 3,
+            {eBuffer, eBuffer}, sizeof(float) * 2,
             VulkanUtil::loadSpirv(executable_dir, "apply_rescale_and_non_linear.comp"), Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT)));
-    m_apply_dropout_compensation_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_apply_dropout_compensation_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "apply_dropout_compensation",
             {eBuffer, eBuffer}, 4,
             VulkanUtil::loadSpirv(executable_dir, "apply_dropout_compensation.comp"), Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT)));
-    m_apply_deemphasis_and_gamma_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_repair_clicks_find_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
+            "repair_clicks_find",
+            {eBuffer, eBuffer, eBuffer, eBuffer}, sizeof(float) * 5,
+            VulkanUtil::loadSpirv(executable_dir, "repair_clicks_find.comp"), Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT)));
+    m_repair_clicks_apply_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
+            "repair_clicks_apply",
+            {eBuffer, eBuffer, eBuffer, eBuffer}, 0,
+            VulkanUtil::loadSpirv(executable_dir, "repair_clicks_apply.comp"), Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT)));
+    m_click_flags_buffer = make_shared<VulkanBuffer>(m_vulkan_manager, Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT), sizeof(uint8_t),
+                                                     vk::BufferUsageFlagBits::eStorageBuffer, musevk::eHostNone);
+    m_apply_deemphasis_and_gamma_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "apply_deemphasis_and_gamma",
             {eBuffer, eBuffer}, 0,
             VulkanUtil::loadSpirv(executable_dir, "apply_deemphasis_and_gamma.comp"), Size(MUSE_TOTAL_WIDTH, MUSE_TOTAL_HEIGHT)));
-    m_copy_y_for_interpolation_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_copy_y_for_interpolation_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "copy_y_for_interpolation",
             {eBuffer, eBuffer}, sizeof(uint32_t) * 3,
             VulkanUtil::loadSpirv(executable_dir, "copy_y_for_interpolation.comp"), Size(MUSE_Y_BUF_WIDTH, MUSE_BUF_HEIGHT), 8));
-    m_diamond_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_resample_field_chroma_h_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
+            "resample_field_chroma_h",
+            {eBuffer, eBuffer, eBuffer, eBuffer}, sizeof(uint32_t),
+            VulkanUtil::loadSpirv(executable_dir, "resample_field_chroma_h.comp"), Size(MUSE_Y_BUF_WIDTH * 3, MUSE_BUF_HEIGHT / 2)));
+    m_diamond_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "diamond",
-            {eBuffer, eBuffer}, sizeof(uint32_t) * 5,
+            vector<MemoryObjectType>{eBuffer}, sizeof(uint32_t) * 3, // spelt out: a one-element list is ambiguous to GCC
             VulkanUtil::loadSpirv(executable_dir, "filter_diamond.comp"), Size(0), 4));
-    m_convert_sample_rate_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_convert_sample_rate_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "convert_sample_rate",
-            {eBuffer, eBuffer, eBuffer}, sizeof(uint32_t) * 12,
+            {eBuffer, eBuffer, eBuffer}, sizeof(uint32_t) * 13,
              VulkanUtil::loadSpirv(executable_dir, "convert_horiz_sample_rate.comp"),
             Size(0), 5));
-    m_decode_c_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_decode_c_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
                                                                   "decode_c",
                                                                   {eBuffer, eBuffer, eBuffer}, sizeof(uint32_t) * 3,
                                                                   VulkanUtil::loadSpirv(executable_dir, "decode_c.comp"),
                                                                   Size(MUSE_C_BUF_WIDTH, MUSE_BUF_HEIGHT * 2), 4));
-    m_filter_c_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_filter_c_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
                                                                   "filter_c",
                                                                   vector<MemoryObjectType>{eBuffer}, sizeof(uint32_t) * 2,
                                                                   VulkanUtil::loadSpirv(executable_dir, "filter_c.comp"),
                                                                   Size(MUSE_Y_BUF_WIDTH, MUSE_BUF_HEIGHT), 2));
-    m_decode_c_single_field_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_decode_c_single_field_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
                                                                                "decode_c_single_field",
                                                                                {eBuffer, eBuffer, eBuffer}, sizeof(uint32_t) * 2,
                                                                                VulkanUtil::loadSpirv(executable_dir, "decode_c_single_field.comp"),
                                                                                Size(MUSE_C_BUF_WIDTH, MUSE_BUF_HEIGHT / 2), 5));
-    m_detect_motion_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_detect_motion_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "detect_motion",
-            {eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eBuffer}, sizeof(uint32_t) * 3,
+            {eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eBuffer}, sizeof(uint32_t) * 4,
             VulkanUtil::loadSpirv(executable_dir, "detect_motion.comp"), Size(MUSE_Y_BUF_WIDTH, MUSE_BUF_HEIGHT)));
-    m_combine_still_and_moving_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager.getDevice(),
+    m_combine_still_and_moving_algo = shared_ptr<ComputeShader>(new ComputeShader(m_vulkan_manager,
             "combine_still_and_moving",
             {eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eBuffer, eImage, eBuffer, eBuffer, eBuffer},
             sizeof(uint32_t) * 4,
@@ -163,6 +192,7 @@ std::shared_ptr<musevk::VulkanBuffer> Shaders::createMuseBuffer(unsigned int hei
 
 void Shaders::applyEqualizer(CommandBuffer &sq,
                               shared_ptr<musevk::VulkanBuffer> const &video_input,
+                              shared_ptr<musevk::VulkanBuffer> const &output,
                               std::array<float, c_equalizer_num_taps> const &taps,
                               bool active) {
     // The shader uses forward correlation `out[g] = Σ taps[i] · in[g + i − center]`,
@@ -180,12 +210,8 @@ void Shaders::applyEqualizer(CommandBuffer &sq,
         filter_size = 1;
     }
     m_equalizer_taps_buffer->synchronizeHostWrites(sq);
-    m_apply_equalizer_algo->updateBufferDescriptorsInSet(0, {video_input, m_equalized_input_buffer, m_equalizer_taps_buffer});
+    m_apply_equalizer_algo->updateBufferDescriptorsInSet(0, {video_input, output, m_equalizer_taps_buffer});
     sq.enqueueComputeShader<uint32_t>(m_apply_equalizer_algo, {filter_size});
-}
-
-shared_ptr<musevk::VulkanBuffer> Shaders::getEqualizedInputBuffer() const {
-    return m_equalized_input_buffer;
 }
 
 void Shaders::applyRescaleAndDeemphasisAndGamma(
@@ -193,10 +219,9 @@ void Shaders::applyRescaleAndDeemphasisAndGamma(
         shared_ptr<musevk::VulkanBuffer> const &video_input,
         shared_ptr<musevk::VulkanBuffer> const &dropout_input,
         shared_ptr<musevk::VulkanBuffer> const &buffer,
-        pair<float, float> const &rescale, bool enable_non_linear,  DropoutMode dropout_mode) {
+        pair<float, float> const &rescale, DropoutMode dropout_mode) {
     m_apply_rescale_and_non_linear_algo->updateBufferDescriptorsInSet(0, {video_input, m_non_linear_processed_buffer});
-    sq.enqueueComputeShader<float>(m_apply_rescale_and_non_linear_algo,
-                            {rescale.first, rescale.second, enable_non_linear ? 1.0f : 0.0f});
+    sq.enqueueComputeShader<float>(m_apply_rescale_and_non_linear_algo, {rescale.first, rescale.second});
 
     if (dropout_mode != DropoutMode::eDisabled) {
         m_apply_dropout_compensation_algo->
@@ -206,6 +231,23 @@ void Shaders::applyRescaleAndDeemphasisAndGamma(
 
     m_apply_deemphasis_and_gamma_algo->updateBufferDescriptorsInSet(0, {m_non_linear_processed_buffer, buffer});
     sq.enqueueComputeShader<float>(m_apply_deemphasis_and_gamma_algo, {});
+}
+
+void Shaders::repairClicks(CommandBuffer &sq,
+                           shared_ptr<VulkanBuffer> const &raw, shared_ptr<VulkanBuffer> const &next_raw,
+                           shared_ptr<VulkanBuffer> const &prev_raw,
+                           shared_ptr<VulkanBuffer> const &frame, shared_ptr<VulkanBuffer> const &next_frame,
+                           shared_ptr<VulkanBuffer> const &prev_frame, pair<float, float> const &rescale) {
+    // In MUSE levels (the raw baseband through the rescale, before the non-linear step): a
+    // departure of 150 starts a run, a summed departure of 450 is half the
+    // cycle's area of about 900, and 60 is what the same-phase neighbours
+    // of a still stroke stay within (the Top Gun card, 2026-12-05: 68 of its
+    // 70 two-sided clicks of that area found, 1.4 others per frame)
+    constexpr float threshold = 150.f, area = 450.f, agreement = 60.f;
+    m_repair_clicks_find_algo->updateBufferDescriptorsInSet(0, {raw, next_raw, prev_raw, m_click_flags_buffer});
+    sq.enqueueComputeShader<float>(m_repair_clicks_find_algo, {threshold, area, agreement, rescale.first, rescale.second});
+    m_repair_clicks_apply_algo->updateBufferDescriptorsInSet(0, {m_click_flags_buffer, frame, next_frame, prev_frame});
+    sq.enqueueComputeShader<float>(m_repair_clicks_apply_algo, {});
 }
 
 void Shaders::decodeIntraField(CommandBuffer &sq, FieldBufferView &field) {
@@ -228,13 +270,17 @@ void Shaders::decodeIntraField(CommandBuffer &sq, FieldBufferView &field) {
             m_convert_sample_rate_algo,
             vector{m_filter_2_to_3_buffer->size().x_size, 3u, 2u, 0u, 0u,
                    m_interpolated32_buffer->size().y_size, m_interpolated32_buffer->size().x_size,
-                   0u, 1u, 0u, 1u, 0u}, 0);
+                   0u, 1u, 0u, 1u, 0u, 1u}, 0);
 
     m_decode_c_single_field_algo->updateBufferDescriptorsInSet(0, {field.m_data, m_field_r_buffer, m_field_b_buffer});
     sq.enqueueComputeShader(m_decode_c_single_field_algo, vector{frame_phase_c, field_parity}, 0);
 
     filterImageDiamond(sq, 2, frame_phase_c ^ field_parity, m_field_r_buffer);
     filterImageDiamond(sq, 3, 1 - frame_phase_c ^ field_parity, m_field_b_buffer);
+
+    // The horizontal half of the combine shader's chroma cubic, once per chroma row
+    m_resample_field_chroma_h_algo->updateBufferDescriptorsInSet(0, {m_field_r_buffer, m_field_b_buffer, m_field_r_h_buffer, m_field_b_h_buffer});
+    sq.enqueueComputeShader(m_resample_field_chroma_h_algo, vector{(unsigned)field_parity});
 }
 
 void Shaders::copyYForInterpolation(CommandBuffer &sq, int descriptor_set_index,
@@ -256,8 +302,8 @@ void Shaders::combineStillAndMovingParts(CommandBuffer &sq, bool force_field_onl
                                          vk::AccessFlags(), vk::AccessFlagBits::eShaderWrite);
     m_combine_still_and_moving_algo->updateBufferDescriptorsInSet(
             0,
-            {m_field_Y_buffer, m_field_r_buffer,
-             m_field_b_buffer, m_inter_frame_Y_buffer,
+            {m_field_Y_buffer, m_field_r_h_buffer,
+             m_field_b_h_buffer, m_inter_frame_Y_buffer,
              m_inter_frame_r_buffer, m_inter_frame_b_buffer,
              m_movement_buffers[m_current_movement_buffer_index], m_image_out,
              m_image_Y_out, m_image_U_out, m_image_V_out});
@@ -273,12 +319,11 @@ void Shaders::combineStillAndMovingParts(CommandBuffer &sq, bool force_field_onl
 
 void Shaders::filterImageDiamond(CommandBuffer &sq, int descriptor_set_index,
                                  int phase, shared_ptr<VulkanBuffer> const &buffer) {
-    m_diamond_algo->updateBufferDescriptorsInSet(descriptor_set_index, {m_diamond_filter_buffer, buffer});
+    m_diamond_algo->updateBufferDescriptorsInSet(descriptor_set_index, {buffer});
     m_diamond_algo->updateWorkgroup(Size(buffer->size().x_size / 2, buffer->size().y_size));
     sq.enqueueComputeShader(
             m_diamond_algo,
-            vector{m_diamond_filter_buffer->size().y_size, m_diamond_filter_buffer->size().x_size,
-                   buffer->size().y_size, buffer->size().x_size, (unsigned)phase},
+            vector{buffer->size().y_size, buffer->size().x_size, (unsigned)phase},
             descriptor_set_index);
 }
 
@@ -294,7 +339,8 @@ bool Shaders::decodeInterFrameAndDetectMotion(CommandBuffer &sq,
                            f.get().control_data().value().frame_subsampling_phase_Y &&
                            f.get().control_data().value().frame_subsampling_phase_C;
                 })) {
-        m_log.warn(eVideo, "Unknown phases for inter frame interpolation");
+        // Normal for the first fields after a start or seek, until all five have their control data
+        m_log.debug(eVideo, "Unknown phases for inter frame interpolation");
         return false;
     }
 
@@ -322,14 +368,27 @@ bool Shaders::decodeInterFrameAndDetectMotion(CommandBuffer &sq,
     if (!(field_parities[0] == field_parities[2] && field_parities[1] == field_parities[3] && field_parities[0] != field_parities[1]) ||
         !(field_phases_y[0] == field_phases_y[2] && field_phases_y[1] == field_phases_y[3] && field_phases_y[0] != field_phases_y[1]) ||
         !(frame_phases_y[0] != frame_phases_y[2] && frame_phases_y[1] != frame_phases_y[3])) {
-        m_log.error(eVideo, "Inconsistent phases for inter frame interpolation");
+        m_log.warn(eVideo, "Inconsistent phases for inter frame interpolation");
         return false;
     }
 
+    // The five fields are consecutive in time, so this call's second pair
+    // (fields 1 and 3, the previous field and its frame-mate) is the previous
+    // call's first pair (its fields 0 and 2), converted then into the rows of
+    // the parity this call's second pair goes to: those rows still hold it,
+    // since the first pair's conversion writes the other parity's rows and the
+    // diamond rewrites only the missing lattice points, from the known ones.
+    // So the second pair is made again only when the buffer does not hold it
+    // (the first inter-frame field after an intra-only stretch or a seek, a
+    // redo of the same field), which saves two copies and a 4:3 conversion
+    // per field, about 2 ms of the Apple TV's 16.7 (2026-11-25)
+    const ConvertedPair second{fields[1].get().frame_no(), fields[3].get().frame_no(), field_parities[1], field_phases_y[1]};
+    if (!(m_inter_frame_pair == second))
+        makeFieldFromConsecutiveFrames(sq, 3, 2, fields[1], frame_phases_y[1], fields[3], frame_phases_y[3], field_parities[1],
+                                       field_phases_y[1]);
     makeFieldFromConsecutiveFrames(sq, 1, 1, fields[0], frame_phases_y[0], fields[2], frame_phases_y[2], field_parities[0],
                                    field_phases_y[0]);
-    makeFieldFromConsecutiveFrames(sq, 3, 2, fields[1], frame_phases_y[1], fields[3], frame_phases_y[3], field_parities[1],
-                                   field_phases_y[1]);
+    m_inter_frame_pair = ConvertedPair{fields[0].get().frame_no(), fields[2].get().frame_no(), field_parities[0], field_phases_y[0]};
     filterImageDiamond(sq, 1, field_parities[0] ^ field_phases_y[0], m_inter_frame_Y_buffer);
 
     for (int i = 0; i < 4; i++) {
@@ -351,14 +410,12 @@ bool Shaders::decodeInterFrameAndDetectMotion(CommandBuffer &sq,
             fields[4].get().getVulkanBuffer(),
             m_movement_buffers[1 - m_current_movement_buffer_index],
             m_movement_buffers[m_current_movement_buffer_index],
-            m_movement_edge_buffer,
+            m_movement_diff1_buffer,
             m_movement_coring_buffer,
             m_movement_enlarged_buffer,
     });
-    sq.enqueueComputeShader(m_detect_motion_algo, vector{fields[0].get().m_field_parity, use_prev_motion_info ? 1 : 0, 1});
-    sq.enqueueComputeShader(m_detect_motion_algo, vector{fields[0].get().m_field_parity, use_prev_motion_info ? 1 : 0, 2});
-    sq.enqueueComputeShader(m_detect_motion_algo, vector{fields[0].get().m_field_parity, use_prev_motion_info ? 1 : 0, 3});
-    sq.enqueueComputeShader(m_detect_motion_algo, vector{fields[0].get().m_field_parity, use_prev_motion_info ? 1 : 0, 4});
+    for (int stage = 1; stage <= 4; stage++)
+        sq.enqueueComputeShader(m_detect_motion_algo, vector{fields[0].get().m_field_parity, use_prev_motion_info ? 1 : 0, stage, frame_phases_y[0]});
 
     return true;
 }
@@ -374,12 +431,15 @@ void Shaders::makeFieldFromConsecutiveFrames(CommandBuffer &sq,
     copyYForInterpolation(sq, copy_y_descriptor_set_first_index + 1, field_b.m_data, m_interpolated32_buffer,
                           fields_parity, field_b_frame_phase_y, false);
 
-    m_convert_sample_rate_algo->updateBufferDescriptorsInSet(convert_sample_rate_descriptor_set_index, {m_filter_4_to_3_buffer, m_interpolated32_buffer, m_inter_frame_Y_buffer});
+    // Measurement hook: MUSELD_VIDEO_43_FILTER=audio runs the video through the audio's 65-tap filter for A/B
+    static const bool video_uses_audio_filter = [] { const char *e = getenv("MUSELD_VIDEO_43_FILTER"); return e && std::string(e) == "audio"; }();
+    const auto &filter_4_to_3 = video_uses_audio_filter ? m_filter_4_to_3_buffer : m_filter_4_to_3_video_buffer;
+    m_convert_sample_rate_algo->updateBufferDescriptorsInSet(convert_sample_rate_descriptor_set_index, {filter_4_to_3, m_interpolated32_buffer, m_inter_frame_Y_buffer});
     m_convert_sample_rate_algo->updateWorkgroup(Size(m_inter_frame_Y_buffer->size().x_size, m_inter_frame_Y_buffer->size().y_size / 2));
     sq.enqueueComputeShader(
             m_convert_sample_rate_algo,
-            vector{m_filter_4_to_3_buffer->size().x_size, 3u, 4u, 0u, 0u, m_interpolated32_buffer->size().y_size,
-                        m_interpolated32_buffer->size().x_size, (1 - fields_parity), 2u, fields_phases, 2u, 2 * fields_phases}, convert_sample_rate_descriptor_set_index);
+            vector{filter_4_to_3->size().x_size, 3u, 4u, 0u, 0u, m_interpolated32_buffer->size().y_size,
+                        m_interpolated32_buffer->size().x_size, (1 - fields_parity), 2u, fields_phases, 2u, 2 * fields_phases, 1u}, convert_sample_rate_descriptor_set_index);
 }
 
 ResultImages Shaders::getResultImages() {
@@ -394,7 +454,7 @@ void Shaders::convertAudioSampleRate(musevk::CommandBuffer &sq, shared_ptr<Vulka
                 m_convert_sample_rate_algo,
                 vector{m_filter_4_to_3_buffer->size().x_size, 3u, 4u,
                        2u + 562u * i, 2u, 44u, (uint32_t)MUSE_TOTAL_WIDTH,
-                       44u * i, 1u, 0u, 1u, 0u},
+                       44u * i, 1u, 0u, 1u, 0u, 0u},
                 3 + i);
     }
     m_audio_data->synchronizeForHostRead(sq);

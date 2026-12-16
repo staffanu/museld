@@ -1,11 +1,13 @@
 // Copyright 2023-2026 Staffan Ulfberg
 // This file is licensed under the provisions of the GNU General Public License v3 or later (see gpl-3.0.txt)
 
+#include "util/ThreadRole.h"
 #include <pthread.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <format>
+#include <utility>
 #include "musevk/VulkanBuffer.h"
 #include "FrameReader.h"
 #include "logging/Logger.h"
@@ -26,7 +28,6 @@ FrameReader<InputBlock>::FrameReader(Logger &log, const std::string &filename, b
           m_file_write_buffer(nullptr),
           m_vacant_input_buffers{},
           m_filled_input_buffers{},
-          m_reader_thread(nullptr),
           m_reader_thread_finished(false),
           m_stop_request(false),
           m_mutex(),
@@ -36,9 +37,23 @@ FrameReader<InputBlock>::FrameReader(Logger &log, const std::string &filename, b
 }
 
 template<class InputBlock>
+FrameReader<InputBlock>::~FrameReader() {
+    cleanup();
+}
+
+template<class InputBlock>
 bool FrameReader<InputBlock>::initialize(std::vector<std::unique_ptr<InputBlock>> &buffers) {
-    if (m_initial_seek_seconds != 0)
-        seek(m_initial_seek_seconds);
+    if (m_initial_seek_seconds != 0 && !seek(m_initial_seek_seconds)) {
+        // An interactive seek past the end is ignored, but the one from the
+        // command line is a mistake worth a message, not a play from the start
+        const int64_t count = inputSampleCount();
+        const double rate = inputSampleRate();
+        if (count >= 0 && rate > 0)
+            throw InitialSeekRefused(std::format("--seek {:g} s is past the end of {}, which is {:.1f} s long",
+                                                 m_initial_seek_seconds, m_filename, (double)count / rate));
+        throw InitialSeekRefused(std::format("--seek {:g} s: {} cannot be positioned there (past its end?)",
+                                             m_initial_seek_seconds, m_filename));
+    }
 
     // We take ownership of the input blocks here -- the only reason not to create them here is that
     // we do not have access to the VulkanManager.
@@ -48,13 +63,19 @@ bool FrameReader<InputBlock>::initialize(std::vector<std::unique_ptr<InputBlock>
 
     m_log.debug(eInput, std::format("Using {} input buffers", m_vacant_input_buffers.size()));
 
-    m_reader_thread = new std::thread([this]() {
-#ifdef __APPLE__
-        pthread_setname_np("museld-reader");
-#elif defined(linux)
-        pthread_setname_np(pthread_self(), "museld-reader");
-#endif
-        threadFunc();
+    m_reader_thread = std::thread([this]() {
+        setThreadRole(ThreadRole::eReader, "museld-reader");
+        // An exception escaping a thread is std::terminate, so store it and
+        // finish the stream instead; getNextInputBuffer() rethrows it on the
+        // consumer's thread once the filled buffers are drained.
+        try {
+            threadFunc();
+        } catch (...) {
+            std::unique_lock<std::mutex> lock(m_mutex);
+            m_thread_exception = std::current_exception();
+            m_reader_thread_finished = true;
+            m_cv_filled.notify_all();
+        }
     });
 
     if (m_output_filename) {
@@ -73,6 +94,7 @@ bool FrameReader<InputBlock>::initialize(std::vector<std::unique_ptr<InputBlock>
     return true;
 }
 
+// Idempotent: runs both from the explicit teardown path and from the destructors.
 template<class InputBlock>
 void FrameReader<InputBlock>::cleanup() {
     {
@@ -80,14 +102,16 @@ void FrameReader<InputBlock>::cleanup() {
         m_stop_request = true;
         m_cv_vacant.notify_all();
     }
-    m_reader_thread->join();
-    delete m_reader_thread;
+    if (m_reader_thread.joinable())
+        m_reader_thread.join();
     m_vacant_input_buffers.clear();
     m_filled_input_buffers.clear();
 
     if (m_output_file_fd != -1) {
         close(m_output_file_fd);
+        m_output_file_fd = -1;
         free(m_file_write_buffer);
+        m_file_write_buffer = nullptr;
     }
 }
 
@@ -105,15 +129,20 @@ FrameReader<InputBlock>::getNextInputBuffer() {
                 std::chrono::milliseconds(100),
                 [this] { return m_reader_thread_finished || !m_filled_input_buffers.empty(); });
 
-        if (m_filled_input_buffers.empty())
+        if (m_filled_input_buffers.empty()) {
+            if (m_reader_thread_finished && m_thread_exception)
+                std::rethrow_exception(std::exchange(m_thread_exception, nullptr));
             return {nullptr, m_reader_thread_finished ? InputStatus::eEof : InputStatus::eTimeout};
+        }
 
         buffer = std::move(m_filled_input_buffers.front());
         m_filled_input_buffers.pop_front();
 
         auto filled_buffers = m_filled_input_buffers.size();
         if (filled_buffers == 0 && !m_reader_thread_finished) {
-            m_log.warn(eInput, std::format("getNextInputBuffer: no filled buffers after this one"));
+            // The consumer caught up with the reader; normal when the decode runs
+            // faster than the input can be read (--no-sync), so not a warning
+            m_log.debug(eInput, std::format("getNextInputBuffer: no filled buffers after this one"));
             hint = InputStatus::eBuffersEmpty;
         } else if (m_vacant_input_buffers.empty() && m_input_is_realtime) {
             m_log.warn(eInput, std::format("getNextInputBuffer: no vacant buffers available"));
