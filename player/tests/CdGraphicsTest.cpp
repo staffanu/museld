@@ -87,7 +87,7 @@ TEST_CASE("Tile blocks draw two colours, XOR blocks combine", "[CdGraphics]") {
     REQUIRE(g.packsRefused() == 2);
 }
 
-TEST_CASE("Colour tables load 4-bit RGB, transparency is named", "[CdGraphics]") {
+TEST_CASE("Colour tables load 4-bit RGB, transparency is per colour", "[CdGraphics]") {
     CdGraphics g;
     std::array<std::array<int, 3>, 8> low{{{15, 0, 0}, {0, 15, 0}, {0, 0, 15}, {1, 2, 3}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {15, 15, 15}}};
     REQUIRE(g.applyPack(colours(0, low).data()));
@@ -100,18 +100,21 @@ TEST_CASE("Colour tables load 4-bit RGB, transparency is named", "[CdGraphics]")
     high[7] = {8, 8, 8};
     REQUIRE(g.applyPack(colours(8, high).data()));
     REQUIRE(g.colour(15) == CdGraphics::Rgb{136, 136, 136});
-    REQUIRE(g.transparentIndex() == -1);
-    REQUIRE(g.applyPack(pack(28, {3}).data()));
-    REQUIRE(g.transparentIndex() == 3);
+    REQUIRE(g.transparency(3) == 0);
+    std::array<uint8_t, 16> clear{};
+    clear[3] = 63; // colour 3 clear
+    clear[0] = 21; // colour 0 a third of the way
+    REQUIRE(g.applyPack(pack(28, clear).data()));
+    REQUIRE(g.transparency(3) == 63);
     const auto rgba = g.renderRgba();
     REQUIRE(rgba.size() == 300 * 216 * 4);
-    REQUIRE(rgba[0] == 255); // colour 0 is red everywhere, opaque
-    REQUIRE(rgba[3] == 255);
+    REQUIRE(rgba[0] == 255); // colour 0 is red everywhere
+    REQUIRE(rgba[3] == 170); // two thirds opaque
     std::array<uint8_t, 12> rows{};
     rows[0] = 0x3f;
     REQUIRE(g.applyPack(tile(3, 3, 0, 0, rows).data()));
     const auto rgba2 = g.renderRgba();
-    REQUIRE(rgba2[3] == 0); // transparent now
+    REQUIRE(rgba2[3] == 0); // clear now
     REQUIRE(rgba2[0] == 17);
 }
 
@@ -154,4 +157,35 @@ TEST_CASE("Packs of other modes and unknown instructions are refused", "[CdGraph
     p[0] = 0x0a; // CD+EG shares the instructions
     REQUIRE(g.applyPack(p.data()));
     REQUIRE(g.storedIndexAt(0, 0) == 4);
+}
+
+TEST_CASE("Tiles name a channel, and only the chosen channels are drawn", "[CdGraphics]") {
+    CdGraphics g;
+    std::array<uint8_t, 12> rows{};
+    rows.fill(0x3f);
+    auto onChannel = [&](int channel, int row) {
+        auto p = tile(0, 5, row, 0, rows);
+        p[4] |= (uint8_t)((channel >> 2) << 4); // the channel's upper two bits in colour0's symbol
+        p[5] |= (uint8_t)((channel & 3) << 4);  // the lower two in colour1's
+        return p;
+    };
+    REQUIRE(g.applyPack(onChannel(0, 0).data()));
+    REQUIRE(g.applyPack(onChannel(1, 1).data()));
+    REQUIRE(g.applyPack(onChannel(2, 2).data()));
+    REQUIRE(g.applyPack(onChannel(9, 3).data()));
+    REQUIRE(g.storedIndexAt(0, 0) == 5);
+    REQUIRE(g.storedIndexAt(0, 12) == 5);
+    REQUIRE(g.storedIndexAt(0, 36) == 5);
+    REQUIRE(g.tilesByChannel()[0] == 1);
+    REQUIRE(g.tilesByChannel()[9] == 1);
+    g.clear();
+    g.setChannels(1 | (1 << 2)); // channels 0 and 2
+    REQUIRE(g.applyPack(onChannel(0, 0).data()));
+    REQUIRE(g.applyPack(onChannel(1, 1).data()));
+    REQUIRE(g.applyPack(onChannel(2, 2).data()));
+    REQUIRE(g.storedIndexAt(0, 0) == 5);
+    REQUIRE(g.storedIndexAt(0, 12) == 0);
+    REQUIRE(g.storedIndexAt(0, 24) == 5);
+    REQUIRE(g.tilesByChannel()[1] == 1); // counted though not drawn
+    REQUIRE(g.packsApplied() == 7); // a skipped tile is still an applied pack
 }

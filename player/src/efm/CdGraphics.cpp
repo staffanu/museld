@@ -10,7 +10,8 @@ CdGraphics::CdGraphics() : m_pixels(c_width * c_height, 0) {}
 void CdGraphics::clear() {
     std::fill(m_pixels.begin(), m_pixels.end(), 0);
     m_palette.fill({});
-    m_transparent = -1;
+    m_transparency.fill(0);
+    m_tiles_by_channel.fill(0);
     m_border = 0;
     m_h_offset = m_v_offset = 0;
     m_version++;
@@ -53,12 +54,16 @@ bool CdGraphics::applyPack(const uint8_t symbols[24]) {
             scroll(data, (symbols[1] & 0x3f) == 24);
             break;
         }
-        case 28:
-            if (m_transparent != (data[0] & 15)) {
-                m_transparent = data[0] & 15;
-                m_version++;
+        case 28: {
+            bool changed = false;
+            for (int i = 0; i < 16; i++) {
+                changed |= m_transparency[i] != data[i];
+                m_transparency[i] = data[i];
             }
+            if (changed)
+                m_version++;
             break;
+        }
         case 30:
             loadColours(data, 0);
             break;
@@ -102,6 +107,10 @@ void CdGraphics::borderPreset(int colour) {
 void CdGraphics::tileBlock(const uint8_t data[16], bool exclusive_or) {
     const int colour0 = data[0] & 15, colour1 = data[1] & 15;
     const int row = data[2] & 0x1f, column = data[3] & 0x3f;
+    const int channel = tileChannel(data);
+    m_tiles_by_channel[channel]++;
+    if (!(m_channels & (1 << channel)))
+        return;
     bool changed = false;
     for (int r = 0; r < c_tile_height; r++) {
         uint8_t *line = &m_pixels[(row * c_tile_height + r) * c_width + column * c_tile_width];
@@ -191,7 +200,7 @@ std::vector<uint8_t> CdGraphics::renderRgba() const {
             *p++ = c.r;
             *p++ = c.g;
             *p++ = c.b;
-            *p++ = index == m_transparent ? 0 : 255;
+            *p++ = (uint8_t)(255 - m_transparency[index] * 255 / 63);
         }
     return out;
 }

@@ -509,6 +509,12 @@ std::vector<std::string> SubcodeDecoder::summary() const {
             instr += std::format("{}{}: {}", instr.empty() ? "" : ", ", i, n);
         out.push_back(std::format("  graphics instructions {}", instr));
         std::string drawn = std::format("  graphics screen: {} packs drawn, {} refused", m_screen.packsApplied(), m_graphics.refused);
+        std::string channels;
+        for (int c = 0; c < 16; c++)
+            if (m_screen.tilesByChannel()[c])
+                channels += std::format("{}{}: {}", channels.empty() ? "" : ", ", c, m_screen.tilesByChannel()[c]);
+        if (!channels.empty())
+            drawn += std::format(", tile packs by channel {}", channels);
         if (m_graphics.line_graphics)
             drawn += std::format(", {} line graphics packs not drawn", m_graphics.line_graphics);
         if (m_graphics.last_change_frame >= 0)

@@ -108,6 +108,7 @@ output file in effect, the output is appended.
 | `--t-values-output-filename <file>` | Write EFM t-values (run lengths between NRZI transitions) as one unsigned byte per value — the same format as ld-decode `.efm` files. Values are kept in the EFM-legal range 3–11 without changing the total bit count (short runs are merged into the next run, long dropout runs are split into legal chunks), so consumers never lose 588-bit frame alignment. |
 | `--circ-debug-filename <file>` | Write the CIRC decoder's frame-by-frame debug dump (data and erasure flags before and after C1 and C2) to a text file. |
 | `--subcode-filename <file>` | Write the EFM subcode as text, a line per Q frame and per R-W pack holding something, with a summary at the end (see **Subcode** below). The summary also goes to the log at info level. |
+| `--graphics-channels <list>` | Draw only the tile blocks of these CD+G channels (0 to 15, comma separated; all by default). A disc's alternative texts, such as the two languages of an LD-G subtitle track, are each on a channel of their own. |
 | `--graphics-filename <prefix>` | Write the CD+G screen drawn by the subcode's graphics packs as `<prefix>-NNNN-<seconds>.png` each time it has changed and stood still for half a second (or kept changing for five seconds), with the list of files in `<prefix>.txt` and an ffconcat script `<prefix>.ffconcat` for ffmpeg to make a movie of them on the audio's timeline (see **Subcode** below). |
 
 The reclock debug file contains binary float triples: the symbol sample used by the Mueller-Müller
@@ -156,9 +157,15 @@ The graphics packs are also drawn. CD+G (the TV graphics of karaoke discs, and o
 subtitle track on late laserdiscs with digital sound) is a 300 by 216 pixel screen of 4-bit
 colour indices into a 16-colour palette, drawn in 6 by 12 pixel tiles with memory and border
 presets, two-colour tile blocks (set or exclusive-ored), scrolls by a tile with a fine display
-offset, colour table loads and a transparent colour that the video shows through.
-`--graphics-filename` writes the screen as a PNG, 300 by 216 RGBA with the transparent colour
-at alpha 0 (the border ring included, which a player shows only partly), whenever it has
+offset, colour table loads and a transparency per colour, 0 opaque to 63 clear, through which
+the video shows (a subtitle disc makes everything but the text and its box clear, and the box
+half so). Each tile block names a channel, 0 to 15, in the upper bits of its two colour symbols;
+a player shows channel 0 and the channels the viewer turns on, which is how a disc offers
+alternative texts: Star Trek: Insurrection's LD-G track has its English on channel 1 and its
+Japanese on channel 2, nothing on channel 0. `--graphics-channels` picks the channels drawn, and
+the summary counts the tile blocks per channel so a disc's channels can be seen before choosing.
+`--graphics-filename` writes the screen as a PNG, 300 by 216 RGBA with the alpha from the
+transparency table (the border ring included, which a player shows only partly), whenever it has
 changed and then stood still for half a second, or has been changing for five seconds, so a
 subtitle gives one file and a karaoke picture a few; `<prefix>.txt` lists the files with the
 time of each and when the screen last changed. The summary counts the packs drawn and the

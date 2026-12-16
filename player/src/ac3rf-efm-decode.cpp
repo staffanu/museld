@@ -10,6 +10,8 @@
 #include <functional>
 #include <filesystem>
 #include <format>
+#include <charconv>
+#include <ranges>
 
 #ifdef _WIN32
 #  include <io.h>
@@ -171,7 +173,7 @@ void processFile(Logger &logger, Operation input_type,
     int efm_adaptive_filter_size, std::optional<std::string> efm_retiming_debug_filename,
     std::optional<std::string> efm_t_values_output_filename, std::optional<std::string> efm_circ_debug_filename,
     std::optional<std::string> efm_subcode_filename,
-    std::optional<std::string> efm_graphics_filename,
+    std::optional<std::string> efm_graphics_filename, uint16_t efm_graphics_channels,
     std::optional<std::string> efm_symbol_debug_filename, TimingRecovery::RateSource efm_rate_source,
     DecodingStrategy efm_c1_strategy, int efm_c1_gate_rank, std::optional<std::string> concealment_debug_filename,
     float efm_test_noise,
@@ -204,6 +206,7 @@ void processFile(Logger &logger, Operation input_type,
             efm_decoder.subcode().setDumpFile(subcode_dump.file);
             GraphicsDump graphics_dump(efm_graphics_filename);
             graphics_dump.attach(efm_decoder);
+            efm_decoder.subcode().graphicsScreen().setChannels(efm_graphics_channels);
             EfmPcmProcessor efm_pcm_processor(logger, concealment_impl, concealment_debug_filename);
 
             std::vector<float> reclocked_data;
@@ -245,6 +248,7 @@ void processFile(Logger &logger, Operation input_type,
             efm_decoder.subcode().setDumpFile(subcode_dump.file);
             GraphicsDump graphics_dump(efm_graphics_filename);
             graphics_dump.attach(efm_decoder);
+            efm_decoder.subcode().graphicsScreen().setChannels(efm_graphics_channels);
             EfmPcmProcessor efm_pcm_processor(logger, concealment_impl, concealment_debug_filename);
 
             // Reading floats is "wrong" but this is a very unusual use case, so whatever makes the shortest code
@@ -389,6 +393,7 @@ int main(int argc, char *argv[]) {
     std::optional<std::string> efm_circ_debug_filename = std::nullopt;
     std::optional<std::string> efm_subcode_filename = std::nullopt;
     std::optional<std::string> efm_graphics_filename = std::nullopt;
+    uint16_t efm_graphics_channels = 0xffff;
     std::optional<std::string> efm_symbol_debug_filename = std::nullopt;
     TimingRecovery::RateSource efm_rate_source = TimingRecovery::RateSource::eSync;
     DecodingStrategy efm_c1_strategy = RS_C1;
@@ -625,11 +630,24 @@ int main(int argc, char *argv[]) {
     options.option("--graphics-filename", "PREFIX",
                    "Write the CD+G screen the subcode's graphics packs draw (a karaoke CD+G disc, a "
                    "laserdisc's LD-G subtitles) as PREFIX-NNNN-<seconds>.png, 300 x 216 RGBA with the "
-                   "transparent colour at alpha 0, each time it has changed and stood still for half "
-                   "a second (or kept changing for five), with the list of files in PREFIX.txt and an "
-                   "ffconcat script PREFIX.ffconcat on the audio's timeline for ffmpeg to make a movie "
-                   "of them", [&] () -> void {
+                   "alpha from the disc's transparency table, each time it has changed and stood still "
+                   "for half a second (or kept changing for five), with the list of files in PREFIX.txt "
+                   "and an ffconcat script PREFIX.ffconcat on the audio's timeline for ffmpeg to make a "
+                   "movie of them", [&] () -> void {
         efm_graphics_filename = *(it++);
+    });
+    options.option("--graphics-channels", "LIST",
+                   "Draw only the tile blocks of these CD+G channels (0-15, comma separated; all by "
+                   "default): a disc's alternative texts, such as the two languages of an LD-G subtitle "
+                   "track, each on a channel of its own; the summary counts the tiles per channel", [&] () -> void {
+        efm_graphics_channels = 0;
+        for (const auto part : std::views::split(std::string_view(*(it++)), ',')) {
+            const std::string_view sv(part.begin(), part.end());
+            int c;
+            if (sv.empty() || std::from_chars(sv.data(), sv.data() + sv.size(), c).ptr != sv.data() + sv.size() || c < 0 || c > 15)
+                throw std::runtime_error(std::format("--graphics-channels: '{}' is not a channel 0-15", sv));
+            efm_graphics_channels |= (uint16_t)(1 << c);
+        }
     });
     options.option("--circ-debug-filename", "FILE",
                    "Write the CIRC decoder's frame-by-frame dump (data and erasure flags around C1 "
@@ -682,7 +700,7 @@ int main(int argc, char *argv[]) {
                               r->setDcBlocking(true);
                           return r; }(), block_size, out_fd, use_simd,
                     efm_log2_decimation, efm_adaptive_filter_size, efm_retiming_debug_filename,
-                    efm_t_values_output_filename, efm_circ_debug_filename, efm_subcode_filename, efm_graphics_filename, efm_symbol_debug_filename, efm_rate_source, efm_c1_strategy, efm_c1_gate_rank, concealment_debug_filename, efm_test_noise, concealment_impl, target_sample_frequency,
+                    efm_t_values_output_filename, efm_circ_debug_filename, efm_subcode_filename, efm_graphics_filename, efm_graphics_channels, efm_symbol_debug_filename, efm_rate_source, efm_c1_strategy, efm_c1_gate_rank, concealment_debug_filename, efm_test_noise, concealment_impl, target_sample_frequency,
                     analog_cx, analog_output_frequency);
 
                 it++;
@@ -698,7 +716,7 @@ int main(int argc, char *argv[]) {
             processFile(log, operation, initial_seek_seconds, duration_seconds, input_sample_frequency,
                 std::move(stdin_reader), block_size, out_fd, use_simd,
                 efm_log2_decimation, efm_adaptive_filter_size, efm_retiming_debug_filename,
-                efm_t_values_output_filename, efm_circ_debug_filename, efm_subcode_filename, efm_graphics_filename, efm_symbol_debug_filename, efm_rate_source, efm_c1_strategy, efm_c1_gate_rank, concealment_debug_filename, efm_test_noise, concealment_impl, target_sample_frequency,
+                efm_t_values_output_filename, efm_circ_debug_filename, efm_subcode_filename, efm_graphics_filename, efm_graphics_channels, efm_symbol_debug_filename, efm_rate_source, efm_c1_strategy, efm_c1_gate_rank, concealment_debug_filename, efm_test_noise, concealment_impl, target_sample_frequency,
                 analog_cx, analog_output_frequency);
         }
         if (out_fd != 1)

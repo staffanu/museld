@@ -25,8 +25,16 @@
 //                       filling the uncovered strip with a colour, and set the
 //                       fine display offset (0-5 pixels, 0-11 lines)
 //   24  scroll copy     the same, the strip wrapping around
-//   28  transparent     name the colour index the video shows through
+//   28  transparency    how far the video shows through each of the 16
+//                       colours, 0 opaque to 63 clear (a subtitle disc makes
+//                       its background clear and the text's box half so)
 //   30  load colours 0-7, 31 load colours 8-15: 4-bit RGB each
+//
+// A tile block names a channel (0-15) in the upper bits of its two colour
+// symbols; a player shows channel 0 and the channels the viewer turns on,
+// which is how a disc offers alternative texts (two languages on a
+// subtitle disc, alternative lyrics on a karaoke one).  `setChannels`
+// chooses them; tiles of other channels are counted and not drawn.
 //
 // The packs come with their parity already applied (the subcode decoder's
 // Reed-Solomon over GF(64)); a pack whose instruction or position is still
@@ -60,13 +68,18 @@ public:
     [[nodiscard]] int storedIndexAt(int x, int y) const { return m_pixels[y * c_width + x]; }
     [[nodiscard]] const std::array<Rgb, 16> &palette() const { return m_palette; }
     [[nodiscard]] Rgb colour(int index) const { return m_palette[index & 15]; }
-    [[nodiscard]] int transparentIndex() const { return m_transparent; } // -1 until named
+    [[nodiscard]] int transparency(int index) const { return m_transparency[index & 15]; } // 0 opaque .. 63 clear
+    // The channels drawn, bit n for channel n (all by default)
+    void setChannels(uint16_t mask) { m_channels = mask; }
+    [[nodiscard]] uint16_t channels() const { return m_channels; }
+    [[nodiscard]] const std::array<int64_t, 16> &tilesByChannel() const { return m_tiles_by_channel; }
+    static int tileChannel(const uint8_t data[16]) { return ((data[0] & 0x30) >> 2) | ((data[1] & 0x30) >> 4); }
     [[nodiscard]] int borderIndex() const { return m_border; }
     [[nodiscard]] int horizontalOffset() const { return m_h_offset; }
     [[nodiscard]] int verticalOffset() const { return m_v_offset; }
 
-    // The displayed screen as RGBA, c_width x c_height x 4, the transparent
-    // colour (when named) with alpha 0
+    // The displayed screen as RGBA, c_width x c_height x 4, the alpha from
+    // each colour's transparency
     [[nodiscard]] std::vector<uint8_t> renderRgba() const;
 
     void clear();
@@ -80,7 +93,9 @@ private:
 
     std::vector<uint8_t> m_pixels; // c_width * c_height colour indices
     std::array<Rgb, 16> m_palette{};
-    int m_transparent = -1;
+    std::array<uint8_t, 16> m_transparency{};
+    uint16_t m_channels = 0xffff;
+    std::array<int64_t, 16> m_tiles_by_channel{};
     int m_border = 0;
     int m_h_offset = 0, m_v_offset = 0;
     uint64_t m_version = 0;

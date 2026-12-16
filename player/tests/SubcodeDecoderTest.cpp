@@ -294,7 +294,7 @@ TEST_CASE("Graphics packs are counted by instruction", "[SubcodeDecoder]") {
     REQUIRE(sc.rwPacksByMode().at(1) == 2);
     const auto summary = sc.summary();
     REQUIRE(summary[summary.size() - 2] == "  graphics instructions 1: 1, 6: 1");
-    REQUIRE(summary.back() == "  graphics screen: 2 packs drawn, 0 refused, last change at 0.040 s");
+    REQUIRE(summary.back() == "  graphics screen: 2 packs drawn, 0 refused, tile packs by channel 0: 1, last change at 0.040 s");
     REQUIRE(sc.graphicsScreen().packsApplied() == 2);
     REQUIRE(sc.graphics().last_change_frame == 294); // the tile pack is whole eight packs on
 }

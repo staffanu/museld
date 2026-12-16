@@ -142,7 +142,11 @@ Last revised 2026-11-23.
   found by trying the candidates on the clean packs (x^6+x+1, alpha^0..3, symbol 0 highest),
   `ReedSolomon` got the field width as a template argument, and the subcode decoder now
   corrects a symbol or three erasures per pack and refuses the rest (483 corrected, 4 refused in
-  the first 58,000 packs).  Still open: the player's track.
+  the first 58,000 packs).  2026-12-16: the two languages turned out to be CD+G channels (tile
+  blocks carry one in their colour symbols' upper bits; the disc uses 1 for English and 2 for
+  Japanese), chosen with `--graphics-channels` and counted in the summary, and the transparency
+  instruction is a table of 16 levels, not one index: the dumps had been opaque black.  Still
+  open: the player's track, one per channel the disc uses.
 - 2026-12-14: the MUSE table of contents read (`muse/DiscToc`).  It is in the picture lines
   of the same lead-in frames that announce the side (not in frames with PF set on line 564,
   which turned out to be transit frames with nothing in them): 128 words in line 564's format

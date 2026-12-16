@@ -658,8 +658,12 @@ code over GF(64) with x^6+x+1, roots alpha^0..3, symbol 0 the highest coefficien
 trying the candidates against the clean packs; `ReedSolomon` takes the field's width as a
 third template argument for it): with it 483 packs of the first 58,000 were corrected and 4
 refused, where without it 21 were refused and the misread tiles drew wrong (a missing letter,
-a stray character at the edge).  The player does not use any of it yet beyond the pre-emphasis
-flag; the LD-G subtitle track is to be the screen drawn over the picture, not text.
+a stray character at the edge).  The languages are CD+G channels (the tile block's colour
+symbols' upper bits): English on channel 1, Japanese on channel 2, nothing on 0, which a player
+shows always; the transparency instruction is a table of 16 levels (0 opaque, 63 clear), the
+text opaque and its box half clear on this disc, not CD+G's single transparent index.  The
+player does not use any of it yet beyond the pre-emphasis flag; the LD-G subtitle track is to
+be the screen drawn over the picture, not text, one track per channel the disc uses.
 
 **MUSE path:**
 ```

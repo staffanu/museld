@@ -152,6 +152,7 @@ public:
     [[nodiscard]] const GraphicsStats &graphics() const { return m_graphics; }
     // The CD+G screen as the packs so far have drawn it
     [[nodiscard]] const CdGraphics &graphicsScreen() const { return m_screen; }
+    CdGraphics &graphicsScreen() { return m_screen; } // to choose the channels drawn
     [[nodiscard]] const std::map<int, int64_t> &rwPacksByMode() const { return m_rw_modes; }
 
     // What was read, for the log and the end of the dump
