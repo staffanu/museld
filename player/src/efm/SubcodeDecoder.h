@@ -42,7 +42,9 @@
 //        and 16 data symbols per pack), MIDI, user data, or CD-TEXT in the
 //        lead-in (packs of 18 bytes bit-packed into the symbols: pack type,
 //        track, sequence, block and character position, 12 text bytes and a
-//        CRC-16; the text of each type runs on across tracks, a NUL between)
+//        CRC-16; the text of each type runs on across tracks, a NUL between;
+//        the set of packs repeats throughout the lead-in, so each sequence
+//        number's first good copy is kept and the text assembled from those)
 //
 // The decoder takes the blocks as the EFM decoder frames them, keeps every
 // Q frame whose CRC passes, builds the table of contents and the program
@@ -148,7 +150,7 @@ public:
     // CD-TEXT, by block (language), pack type (0x80 title, 0x81 performer, ...)
     // and track (0 = the album)
     using TextKey = std::tuple<int, int, int>;
-    [[nodiscard]] const std::map<TextKey, std::string> &cdText() const { return m_text; }
+    [[nodiscard]] const std::map<TextKey, std::string> &cdText() const;
     [[nodiscard]] const GraphicsStats &graphics() const { return m_graphics; }
     // The CD+G screen as the packs so far have drawn it
     [[nodiscard]] const CdGraphics &graphicsScreen() const { return m_screen; }
@@ -198,7 +200,9 @@ private:
     std::map<int, TrackSeen> m_tracks;
     std::optional<std::string> m_catalogue;
     std::map<int, std::string> m_isrc;
-    std::map<TextKey, std::string> m_text;
+    std::map<std::pair<int, int>, std::array<uint8_t, 18>> m_text_seq; // by block and sequence number
+    mutable std::map<TextKey, std::string> m_text; // assembled from m_text_seq on demand
+    mutable bool m_text_stale = false;
     int64_t m_text_packs = 0, m_text_crc_failures = 0;
     GraphicsStats m_graphics;
     CdGraphics m_screen;

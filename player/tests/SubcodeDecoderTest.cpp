@@ -110,7 +110,8 @@ void addParity(uint8_t *p) {
 // Feeds blocks whose R-W channels hold packs in their logical form through
 // the channel's interleave (the three symbol swaps, symbol i sent i mod 8
 // packs late), as the disc carries them: the seven trailing packs are
-// flushed with blocks that repeat the last block's P and Q bits
+// flushed with blocks that repeat the last block's P and Q bits.  A CD-TEXT
+// pack (mode 4) is not interleaved and is placed whole, as the disc does
 void addInterleaved(SubcodeDecoder &sc, std::vector<std::array<uint8_t, 96>> blocks, int64_t first_frame,
                     std::vector<std::array<bool, 96>> erased = {}, bool add_parity = true) {
     erased.resize(blocks.size());
@@ -132,6 +133,11 @@ void addInterleaved(SubcodeDecoder &sc, std::vector<std::array<uint8_t, 96>> blo
         for (int i = 0; i < 24; i++) {
             p[i] = blocks[x / 4][24 * (x % 4) + i] & 0x3f;
             e[i] = erased[x / 4][24 * (x % 4) + i];
+        }
+        if (p[0] >> 3 == 4) {
+            out[x] = p;
+            out_erased[x] = e;
+            continue;
         }
         for (const auto [a, b] : {std::pair{1, 18}, std::pair{2, 5}, std::pair{3, 23}}) {
             std::swap(p[a], p[b]);
@@ -276,7 +282,7 @@ TEST_CASE("CD-TEXT packs in the R-W channels assemble into the titles of the alb
     REQUIRE(text.at({0, 0x81, 2}) == "THE BAND");
     const auto summary = sc.summary();
     REQUIRE(std::find(summary.begin(), summary.end(), "  block 0 track 01 title: SONG ONE") != summary.end());
-    REQUIRE(std::find(summary.begin(), summary.end(), "CD-TEXT: 3 packs, 0 failed the CRC") != summary.end());
+    REQUIRE(std::find(summary.begin(), summary.end(), "CD-TEXT: 3 packs, 0 failed the CRC, 3 distinct") != summary.end());
 }
 
 TEST_CASE("Graphics packs are counted by instruction", "[SubcodeDecoder]") {

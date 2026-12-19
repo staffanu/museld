@@ -274,6 +274,16 @@ void SubcodeDecoder::handleRw(const std::array<uint8_t, 96> &symbols, int64_t ef
             raw.symbols[i] = symbols[24 * pack + i] & 0x3f;
             raw.erased[i] = erased[24 * pack + i];
         }
+        // A CD-TEXT pack is not interleaved: it comes whole in its own
+        // 24 symbols, with its CRC in place of the parity (found on the
+        // first CD with CD-TEXT, whose packs all failed the CRC until the
+        // deinterleave left them alone).  Symbol 0 is never moved by the
+        // interleave, so its mode tells the two apart either way
+        if (raw.symbols[0] >> 3 == 4) {
+            m_rw_received.clear();
+            handlePack(raw.symbols.data(), raw.erased.data(), efm_frame);
+            continue;
+        }
         m_rw_received.push_back(raw);
         if (m_rw_received.size() < 8)
             continue;
@@ -425,26 +435,50 @@ const char *SubcodeDecoder::cdTextTypeName(int type) {
 }
 
 void SubcodeDecoder::handleTextPack(const uint8_t pack[18]) {
-    const int type = pack[0], block = (pack[3] >> 4) & 7;
-    // The text types: the strings of consecutive tracks follow each other,
-    // a NUL between, the pack's track field naming the track of its first
-    // character; a tab stands for "the same as the previous track"
-    const bool text_type = (type >= 0x80 && type <= 0x87) || type == 0x8d || type == 0x8e;
-    if (!text_type)
-        return;
-    int track = pack[1] & 0x7f;
-    for (int i = 4; i < 16; i++) {
-        const uint8_t c = pack[i];
-        if (c == 0) {
-            m_text.try_emplace({block, type, track}); // an empty string counts as given
-            track++;
-        } else if (c == 0x09) {
-            auto prev = m_text.find({block, type, track - 1});
-            if (prev != m_text.end())
-                m_text[{block, type, track}] = prev->second;
-        } else
-            m_text[{block, type, track}] += (char)c;
+    // The lead-in repeats the set of packs over and over: the first copy of
+    // each sequence number that passed its CRC is kept, and the text is
+    // assembled from them in order when asked for
+    const int block = (pack[3] >> 4) & 7, seq = pack[2];
+    std::array<uint8_t, 18> p;
+    std::copy_n(pack, 18, p.begin());
+    if (m_text_seq.try_emplace({block, seq}, p).second)
+        m_text_stale = true;
+}
+
+const std::map<SubcodeDecoder::TextKey, std::string> &SubcodeDecoder::cdText() const {
+    if (!m_text_stale)
+        return m_text;
+    m_text_stale = false;
+    m_text.clear();
+    for (const auto &[key, pack] : m_text_seq) {
+        const int block = key.first, type = pack[0];
+        // The text types: the strings of consecutive tracks follow each
+        // other, a NUL between, the pack's track field naming the track of
+        // its first character and its position field where in that track's
+        // string the pack begins (so a missing pack leaves a marked gap); a
+        // tab stands for "the same as the previous track"
+        const bool text_type = (type >= 0x80 && type <= 0x87) || type == 0x8d || type == 0x8e;
+        if (!text_type)
+            continue;
+        int track = pack[1] & 0x7f;
+        const int position = pack[3] & 15;
+        auto &first = m_text[{block, type, track}];
+        if ((int)first.size() < position)
+            first.append(position - first.size(), '?');
+        for (int i = 4; i < 16; i++) {
+            const uint8_t c = pack[i];
+            if (c == 0) {
+                m_text.try_emplace({block, type, track}); // an empty string counts as given
+                track++;
+            } else if (c == 0x09) {
+                auto prev = m_text.find({block, type, track - 1});
+                if (prev != m_text.end())
+                    m_text[{block, type, track}] = prev->second;
+            } else
+                m_text[{block, type, track}] += (char)c;
+        }
     }
+    return m_text;
 }
 
 std::vector<std::string> SubcodeDecoder::summary() const {
@@ -482,8 +516,9 @@ std::vector<std::string> SubcodeDecoder::summary() const {
     for (const auto &[t, isrc] : m_isrc)
         out.push_back(std::format("ISRC track {:02d}: {}{}", t, isrc, none(isrc)));
     if (m_text_packs) {
-        out.push_back(std::format("CD-TEXT: {} packs, {} failed the CRC", m_text_packs, m_text_crc_failures));
-        for (const auto &[key, text] : m_text) {
+        out.push_back(std::format("CD-TEXT: {} packs, {} failed the CRC, {} distinct", m_text_packs,
+                                  m_text_crc_failures, m_text_seq.size()));
+        for (const auto &[key, text] : cdText()) {
             const auto &[block, type, track] = key;
             if (!text.empty())
                 out.push_back(std::format("  block {} {} {}: {}", block, track ? std::format("track {:02d}", track) : "album",

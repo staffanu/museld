@@ -655,7 +655,9 @@ the absolute time (Alien, The Empire Strikes Back), or an all-zero Q (The Big Da
 channels are interleaved on the disc (IEC 60908: symbols 1/18, 2/5, 3/23 of a pack swapped,
 symbol i sent i mod 8 packs late; a CD drive undoes it in firmware, so CD+G software never
 sees it, and the first laserdisc showed the instruction symbol at position 18 until the
-decoder undid it, 2026-12-15).  `CdGraphics` draws the CD+G packs (karaoke CD+G discs; the
+decoder undid it, 2026-12-15; CD-TEXT packs are the exception, not interleaved and with a CRC
+in place of the parity, which the first CD-TEXT disc showed 2026-12-19 when every pack failed
+its CRC after the deinterleave and 97 % passed without it).  `CdGraphics` draws the CD+G packs (karaoke CD+G discs; the
 LD-G subtitle track of late Pioneer Japan laserdiscs such as PILF-2787 Star Trek: Insurrection,
 which LDDB lists as "CC/LD-G") on the 300 x 216 screen: on Insurrection the subtitles come in
 Japanese and English, each cue a memory preset, colour tables, the transparent colour, a

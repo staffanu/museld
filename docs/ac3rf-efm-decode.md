@@ -151,7 +151,9 @@ pressings leave the unused channels at) are only counted. Every pack but CD-TEXT
 P parity, a (24,20) Reed-Solomon code over GF(64), which corrects one misread symbol or up to
 three the EFM decoder could not read and refuses the rest, so a misread tile is dropped rather
 than drawn wrong; the summary counts the packs corrected and those beyond repair. A CD-TEXT pack
-has its own CRC instead and is skipped when a symbol of it could not be read.
+is different on both counts: it is not interleaved (it comes whole in its own 24 symbols, which
+is how a drive's firmware returns it) and has its own CRC instead of the parity, so it is skipped
+when a symbol of it could not be read.
 
 The graphics packs are also drawn. CD+G (the TV graphics of karaoke discs, and of the LD-G
 subtitle track on late laserdiscs with digital sound) is a 300 by 216 pixel screen of 4-bit
@@ -212,7 +214,7 @@ locks late starts the audio at the lock, as it does the screens, so they stay al
 The summary ends the file: the counts of blocks, Q frames read and failed, ADR modes and control
 words seen; the table of contents (first and last track, disc type, lead-out, every track's
 start and control bits); the tracks seen in the program area with their index range and
-absolute time extent; the catalogue number and ISRCs; the CD-TEXT assembled per block
+absolute time extent; the catalogue number and ISRCs; the CD-TEXT assembled per block from the first good copy of each of its packs, which the lead-in repeats throughout (a `?` marks a character no copy supplied)
 (language), type and track; the R-W packs by kind; and the graphics packs by instruction, drawn
 and refused.
 
