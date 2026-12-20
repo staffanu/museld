@@ -3,7 +3,7 @@
 Work worth doing, in rough order of value, with the reasoning behind each item so it can be
 picked up cold.  This is a working list for development, not the list of known limitations in
 `museld.md`: nothing here is promised, and items leave when done or when they stop making sense.
-Last revised 2026-11-23.
+Last revised 2026-12-20.
 
 ## Housekeeping
 
@@ -70,10 +70,38 @@ Last revised 2026-11-23.
   is cpp-httplib's OpenSSL dependency in the build and the packages (docs/packaging.md), with
   the system trust store doing the certificate work.  The tvOS build stays http: OpenSSL would
   have to be built and a CA bundle shipped there, for no gain.
+- **The EFM adaptive equalizer's criterion.**  The 31-tap sign-error LMS ahead of the timing
+  detector adapts blind, towards samples of +-1 with its own slicer as the reference, and the
+  first CD-TEXT capture (a CD's RF at 25 MS/s, 8 bit, decoded as baseband) showed where that
+  gives way: with noise above the EFM band reaching it, the taps drifted into shapes with a
+  half-bit delay built in (two equal centre taps) and an asymmetric response, the
+  Mueller-Muller error then carried an offset at every sampling phase, the loop's integrator
+  sat at the edge of its anchor window and the frame lattice could not hold until the next
+  disturbance shook the taps loose -- a third of the subcode blocks lost, and which third
+  depended on the input level and on the first sample, because the taps' path is chaotic.
+  The lowpass the RF path always had cures it on both baseband captures at hand (the
+  2026-12-20 Done entry).  The criterion itself is still fragile: constraining the taps to
+  linear phase removed the timing coupling and decoded that capture best of all, but the
+  LD-1100's reference-disc capture needs the asymmetric correction and stops decoding with the
+  constraint; a fixed centre tap, a ten times smaller step, and taking the timing error from
+  the unequalized signal each made the capture worse.  A criterion that cannot move the
+  sampling phase (a fractionally spaced equalizer with the timing loop on its input, or a
+  decision-directed update gated on the frame sync) is the proper fix if another disc
+  misadapts with the lowpass in place.
 - **OCR polish:** a presentation-delay buffer would remove the one-second subtitle lag and allow
   inpainting the burned-in text away; in-flight translations should be flushed at exit.
 
 ## Done since this list was started
+
+- 2026-12-20: the baseband EFM input (`--efm`) is lowpassed at 1.7 MHz before the timing
+  recovery like the RF input always was.  Found through the input level dependency of the
+  Trummor & Orgel CD-TEXT capture: the same samples at the 8-bit level and scaled to 16 bits
+  decoded to different subcode block counts, as did the capture shifted by one sample or
+  scaled by three -- not a level effect but chaos in the adaptive equalizer's taps on the
+  out-of-band noise, which the lowpass removes (the open item above has the mechanism).  With
+  it every variant decodes alike and the lead-in's blocks are all read; the user-contributed
+  10 MS/s CD sample, which had C1 erasures in half its frames, decodes without any.  museld
+  always uses the RF path, so its decode is unchanged.
 
 - 2026-12-11: the README's "LD MUSE vs BS MUSE" question answered.  The Hi-Vision LD standard is
   EIAJ CP-3303 (1991, withdrawn 2004-09, based on the LaserVision CP-3302); its author's summary

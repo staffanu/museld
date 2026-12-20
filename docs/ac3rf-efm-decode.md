@@ -28,7 +28,7 @@ time); `--help` lists all options.
 |---|-----------------------------------------------------------------------------------|
 | `--ac3` | Decode AC3-RF surround audio (the default when no mode option is given)           |
 | `--analog` | Decode the analog FM stereo audio from an NTSC RF capture (carriers at 2.3011 and 2.8125 MHz) |
-| `--efm` | Decode EFM baseband audio (as captured from the EFM output of some players)       |
+| `--efm` | Decode EFM baseband audio: a CD's RF from a player's test points, or the EFM output of some players. The same 1.7 MHz lowpass as on the RF path precedes the decoder (without it the noise above the EFM band misleads the adaptive equalizer), but no player equalizer |
 | `--efm-rf` | Decode EFM from a laserdisc RF capture: a 1.7 MHz lowpass removes the analog audio and video carriers and the player's EFM equalizer (the Sony HIL-C1's) corrects the LD channel before decoding. Not for a CD's RF: that is already equalized, so use `--efm` |
 | `--efm-t-values` | Decode EFM T-values from ld-decode (raw run-length encoded EFM symbols; implies u8 input) |
 | `--resample <Hz>` | Resample input to the target frequency and write raw u8 output, rescaled from the input's width (no audio decoding; a 4-point interpolator, so mostly a development tool) |

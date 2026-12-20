@@ -643,11 +643,16 @@ Reed-Solomon C1/C2 → AC3 output
 
 **EFM path:**
 ```
-RF/baseband → decimation filters → IIR lowpass → TimingRecovery (Mueller-Müller, integrator
-anchored to the frame-sync rate) →
+RF/baseband → decimation filters → IIR lowpass (1.7 MHz, both inputs; the RF input then also
+gets the HIL-C1 equalizer) → TimingRecovery (Mueller-Müller, integrator
+anchored to the frame-sync rate, a 31-tap blind sign-error equalizer ahead of the detector) →
 fractional resampler → EfmDecoder → CIRC C1/C2 → concealment → pop detection → PCM
                                   → SubcodeDecoder (per 98-frame block: Q frames, TOC, CD-TEXT, R-W packs)
 ```
+The baseband input had no lowpass until 2026-12-20: the equalizer adapted on the noise above
+the EFM band into asymmetric, half-bit-delayed shapes that bias the Mueller-Müller detector
+(the loop then sits at the anchor window's edge and the lattice fails), so a decode's result
+depended on the input level and the first sample; the backlog has the variants tried.
 The subcode as the discs at hand carry it (2026-12-14): a CD's Q is ADR 1 with the lead-in TOC
 and ADR 2 (catalogue, all zeros on the Jurassic Park CD) and its R-W channels are all ones;
 laserdiscs with digital sound use ADR 4 with the chapter as the track and the side's time as

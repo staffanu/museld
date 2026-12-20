@@ -140,8 +140,12 @@ void EfmDemodulator::demodulate(const float *input_buffer, std::vector<float> &r
     for (int i = 0; i < m_input_block_size / m_decimation_factor; i++) {
         const float x = iir_input[i];
         float y = m_remove_dc_filter.filter(x);
+        // The lowpass takes the noise above the EFM band out of the adaptive
+        // equalizer's way on both inputs: on an RF capture it also removes
+        // the analog audio and video carriers, before the player's equalizer
+        y = m_low_pass_filter->filter(y);
         if (m_rf_input)
-            y = m_phase_adjust_filter->filter(m_low_pass_filter->filter(y));
+            y = m_phase_adjust_filter->filter(y);
         m_filtered_input[i] = y;
     }
     auto t2 = clock::now();
