@@ -1,3 +1,3 @@
-ethadc stream headers, copied verbatim from git@github.com:staffanu/ethadc.git
-commit fff319c053b5077361da813534e2e6bc1abc897d
-on 2026-09-30T09:10Z
+ethadc stream headers, copied verbatim from https://github.com/staffanu/ethadc.git
+commit f9e699d6c844b27377b9e99320880efe6a15a0a4
+on 2026-12-21T22:38Z

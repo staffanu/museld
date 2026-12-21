@@ -4,15 +4,15 @@
 #include <atomic>
 #include <cerrno>
 #include <cstring>
-#include <pthread.h>
+#ifndef _WIN32
+#include <pthread.h>  // pthread_setname_np; the receiver thread is left unnamed on Windows
+#endif
 #include <exception>
 #include <format>
 #include <stdexcept>
 #include <thread>
 #include "EthadcByteSource.h"
 #include "logging/Logger.h"
-
-#ifndef _WIN32
 
 #include "ethadc/ByteRing.h"
 #include "ethadc/Net.h"
@@ -188,29 +188,3 @@ std::optional<EthadcByteSource::StreamInfo> EthadcByteSource::waitForStream(std:
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 }
-
-#else // _WIN32: the vendored receiver uses POSIX sockets, which MinGW does not have
-
-struct EthadcByteSource::Impl {};
-
-EthadcByteSource::EthadcByteSource(const std::string &url, Logger *) {
-    throw std::runtime_error(std::format("{}: the udp:// input is not available in the Windows build", url));
-}
-
-EthadcByteSource::~EthadcByteSource() = default;
-
-ssize_t EthadcByteSource::read(uint8_t *, size_t) {
-    errno = EBADF;
-    return -1;
-}
-
-int64_t EthadcByteSource::seek(int64_t, int) {
-    errno = ESPIPE;
-    return -1;
-}
-
-std::optional<EthadcByteSource::StreamInfo> EthadcByteSource::waitForStream(std::chrono::milliseconds) {
-    return std::nullopt;
-}
-
-#endif
