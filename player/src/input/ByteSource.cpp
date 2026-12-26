@@ -11,6 +11,8 @@
 #include <unistd.h>
 #ifdef _WIN32
 #  include <io.h>
+#else
+#  include <poll.h>
 #endif
 #include "ByteSource.h"
 #include "EthadcByteSource.h"
@@ -49,7 +51,21 @@ public:
     }
 
     ssize_t read(uint8_t *buf, size_t len) override {
-        const ssize_t r = ::read(m_fd, buf, len);
+        ssize_t r = ::read(m_fd, buf, len);
+#ifndef _WIN32
+        // An empty pipe is waited on here, briefly, and read again: the
+        // callers sleep a millisecond on EAGAIN, and a pipe holds 64 KiB
+        // (macOS; Linux where the 1 MiB asked for is refused), half a
+        // millisecond of a 62.5 MHz 16-bit stream, so sleeping once per
+        // pipeful read such a stream at less than half its rate.
+        if (r == -1 && errno == EAGAIN && m_live) {
+            pollfd p{m_fd, POLLIN, 0};
+            if (poll(&p, 1, 1) > 0)
+                r = ::read(m_fd, buf, len);
+            else
+                errno = EAGAIN;
+        }
+#endif
         // A fifo whose writer went away is not at its end: the capture rig
         // restarts its writer and playback carries on, so report "nothing
         // yet" and let the reader keep waiting.
