@@ -64,8 +64,11 @@ struct InputProbeResult {
 // reader the detection decoded it with, which the player continues from.
 // With the type given by the caller (need_type false), a live input is read
 // only until the line structure is found, which is all the sample rate needs.
+// With the sample rate given (not 0), a live input's verdict must fit it: a
+// type whose line period at that rate is not the one measured is not taken,
+// and the detection reads on.
 InputProbeResult probeInput(Logger &log, PreparedInput &input, std::optional<InputFormat> known_format,
-                            bool need_type = true);
+                            bool need_type = true, double known_sample_frequency = 0);
 
 // Opens the input by name and probes it; for --probe and the tests.
 InputProbeResult probeInputFile(Logger &log, const std::string &filename,

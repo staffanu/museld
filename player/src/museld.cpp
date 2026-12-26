@@ -2976,7 +2976,8 @@ int main(int argc, char *argv[]) {
                 if (input.isLive())
                     cout << std::format("Detecting the input type from the first samples {} ...",
                                         inputIsStdin(name) ? "on stdin" : "of " + name) << endl;
-                const InputProbeResult probe = probeInput(log, input, resolved_format, !type_given || probe_only);
+                const InputProbeResult probe = probeInput(log, input, resolved_format, !type_given || probe_only,
+                                                           file_sample_frequency);
                 if (probe_only) {
                     printProbeResult(name, probe);
                     return std::nullopt;

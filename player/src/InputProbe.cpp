@@ -26,6 +26,8 @@
 
 using namespace std;
 
+static const char *typeName(InputProbeResult::Type type);
+
 namespace {
 
 constexpr uint32_t c_chunk_samples = 1 << 21;
@@ -33,6 +35,9 @@ constexpr int c_block_average = 16;      // instantaneous-frequency decimation
 constexpr int c_min_lag = 30;            // line-period search range, in averaged blocks:
 constexpr int c_max_lag = 400;           // 480..6400 samples per line
 constexpr int c_analytic_taps = 129;
+// A chunk whose autocorrelation at the line period is below this shows no
+// convincing line structure and takes no part in a verdict
+constexpr double c_min_line_strength = 0.25;
 // High-pass edge of the analytic filter, as a fraction of the sample rate.
 // Kills EFM and the analog audio carriers (all below 2.9 MHz at any realistic
 // capture rate) so the instantaneous frequency tracks the video FM carrier.
@@ -507,12 +512,16 @@ double audioCarrierRatio(const vector<float> &x, double line_period) {
     int segments = min((int)(x.size() / nfft), max_segments);
     if (segments == 0)
         return 0;
+    static const vector<float> window = [] {
+        vector<float> w(nfft);
+        for (int i = 0; i < nfft; i++)
+            w[i] = 0.5f - 0.5f * cosf((float)(2.0 * M_PI * i / nfft));
+        return w;
+    }();
     valarray<complex<float>> seg(nfft);
     for (int s = 0; s < segments; s++) {
-        for (int i = 0; i < nfft; i++) {
-            float window = 0.5f - 0.5f * cosf((float)(2.0 * M_PI * i / nfft));
-            seg[i] = x[(size_t)s * nfft + i] * window;
-        }
+        for (int i = 0; i < nfft; i++)
+            seg[i] = x[(size_t)s * nfft + i] * window[i];
         FFT<float>::fft(seg);
         for (size_t i = 0; i < psd.size(); i++)
             psd[i] += norm(seg[i]);
@@ -539,8 +548,11 @@ double audioCarrierRatio(const vector<float> &x, double line_period) {
 // mean profile over its averaging noise floor.  MUSE baseband needs this
 // rather than autocorrelation: the dot-interleaved subsampling decorrelates
 // adjacent lines, so only averaging thousands of lines shows the tiny sync.
-double foldSignificance(const vector<float> &x, int period) {
-    constexpr size_t k = 32; // high-pass, so slow drift does not inflate the profile
+//
+// The folds read the chunk high-passed, so slow drift does not inflate the
+// profile; the high-pass is the same for every period and is made once.
+vector<float> foldHighPass(const vector<float> &x) {
+    constexpr size_t k = 32;
     vector<float> hp(x.size());
     double running = 0;
     for (size_t i = 0; i < x.size(); i++) {
@@ -549,6 +561,10 @@ double foldSignificance(const vector<float> &x, int period) {
             running -= x[i - k];
         hp[i] = x[i] - (float)(running / (double)min(i + 1, k));
     }
+    return hp;
+}
+
+double foldSignificance(const vector<float> &hp, int period) {
     const size_t lines = hp.size() / period;
     if (lines < 100)
         return 0;
@@ -679,14 +695,20 @@ ChunkStats analyzeChunk(Logger &log, const vector<float> &samples, int64_t offse
     auto averaged = blockAverage(freq, c_block_average);
     auto ac = autocorrelation(averaged);
     auto [period, strength] = findLinePeriod(ac);
-    ChunkStats stats{period, strength, mean_carrier * period, audioCarrierRatio(samples, period), 0, 0};
-    stats.muse16_significance = foldSignificance(samples, 480);
+    // The audio carrier's spectrum is a third of the work and speaks only for
+    // a chunk with a line structure: one below c_min_line_strength is not
+    // used for anything but its folds, so it goes without (a live input is
+    // analysed window after window while it waits for a disc)
+    const double audio_ratio = strength >= c_min_line_strength ? audioCarrierRatio(samples, period) : 0;
+    ChunkStats stats{period, strength, mean_carrier * period, audio_ratio, 0, 0};
+    const vector<float> high_passed = foldHighPass(samples);
+    stats.muse16_significance = foldSignificance(high_passed, 480);
     // The controls share 480's small factors (both are 8 x a prime): a byte
     // misread of a 16-bit file repeats with period 2, an lds misread of one
     // with period 8, and such a pattern folds as coherently at any period it
     // divides -- at 480 and at these, so the ratio stays near 1.  Odd
     // controls (455 and 509 once) let it through as a MUSE line structure.
-    double control = max(foldSignificance(samples, 472), foldSignificance(samples, 488));
+    double control = max(foldSignificance(high_passed, 472), foldSignificance(high_passed, 488));
     stats.muse16_ratio = control > 0 ? stats.muse16_significance / control : 0;
     log.debug(eInput, std::format(
             "Probe: chunk at sample {}: line period {:.1f} (autocorrelation {:.3f}), "
@@ -759,7 +781,7 @@ FileAnalysis analyzeFile(Logger &log, SampleSource &source, InputFormat format) 
         ChunkStats stats = analyzeChunk(log, samples, offset);
         fold_significances.push_back(stats.muse16_significance);
         fold_ratios.push_back(stats.muse16_ratio);
-        if (stats.line_strength >= 0.25) { // convincing line structure only
+        if (stats.line_strength >= c_min_line_strength) { // convincing line structure only
             chunks.push_back(stats);
             chunk_offsets.push_back(offset);
         }
@@ -1033,7 +1055,25 @@ vector<uint8_t> readLiveWindow(ByteSource &source, size_t n) {
 // candidate (committed to only once one shows video structure, or the
 // stream's signature says FLAC); from then on one reader decodes the stream,
 // so that FLAC works too, and the player continues from that reader.
-InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputFormat> known_format, bool need_type) {
+//
+// With the sample rate known, a verdict must have been measured at its type's
+// line period in samples at that rate, as the content watch asks of its
+// chunks: a player without a disc gives the detection whatever its idle
+// output holds, and a type taken from that starts the wrong decoder before
+// the disc is there.  3 % allows a disc spinning up, which hunts 2 % around
+// its speed.
+InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputFormat> known_format, bool need_type,
+                           double known_sample_frequency) {
+    auto fitsKnownRate = [&](const InputProbeResult &attempt) {
+        using Type = InputProbeResult::Type;
+        if (known_sample_frequency <= 0 || attempt.type == Type::eUnknown)
+            return true;
+        const double expected = attempt.type == Type::eMuse16Baseband ? 480.0 * known_sample_frequency / 16.2e6
+                : known_sample_frequency / (attempt.type == Type::eMuseRf ? c_muse_line_hz
+                                            : attempt.type == Type::ePalRf ? c_pal_line_hz : c_ntsc_line_hz);
+        return abs(attempt.line_period - expected) / expected <= 0.03;
+    };
+    string misfit; // the last verdict refused for its line period
     InputProbeResult result;
     optional<InputFormat> format = known_format;
     vector<uint8_t> window;
@@ -1080,8 +1120,15 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
         const FormatVerdict verdict = findFormat(log, samples, {*format});
         if (verdict.have_structure)
             classify(log, samples, verdict.best, attempt);
-        const bool decided = need_type ? attempt.type != InputProbeResult::Type::eUnknown
-                                       : attempt.line_period > 0;
+        bool decided = need_type ? attempt.type != InputProbeResult::Type::eUnknown
+                                 : attempt.line_period > 0;
+        if (decided && need_type && !fitsKnownRate(attempt)) {
+            misfit = std::format("{} at a line period of {:.1f} samples (correlation {:.2f})",
+                                 typeName(attempt.type), attempt.line_period, attempt.line_strength);
+            log.debug(eInput, std::format("Probe: {} does not fit the sample rate of {:.4g}e6 Hz; disregarded",
+                                          misfit, known_sample_frequency / 1e6));
+            decided = false;
+        }
         bool steady = false;
         if (decided) {
             steady_windows = prev_period > 0
@@ -1114,9 +1161,14 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
             break;
         if (have_result)
             weak_windows++;
-        if (!have_result && windows % c_live_report_every == 0)
+        if (!have_result && windows % c_live_report_every == 0) {
             log.warn(eInput, std::format("Probe: no recognizable signal in the live input yet "
-                                         "({} windows read); waiting for more", windows));
+                                         "({} windows read){}; waiting for more", windows,
+                                         misfit.empty() ? "" : std::format("; the last thing seen, {}, does not fit "
+                                                                           "the sample rate of {:.4g}e6 Hz",
+                                                                           misfit, known_sample_frequency / 1e6)));
+            misfit.clear();
+        }
     }
     input.adoptReader(std::move(reader), *format);
     return result;
@@ -1124,9 +1176,10 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
 
 } // namespace
 
-InputProbeResult probeInput(Logger &log, PreparedInput &input, optional<InputFormat> known_format, bool need_type) {
+InputProbeResult probeInput(Logger &log, PreparedInput &input, optional<InputFormat> known_format, bool need_type,
+                            double known_sample_frequency) {
     if (input.isLive())
-        return probeLive(log, input, known_format, need_type);
+        return probeLive(log, input, known_format, need_type, known_sample_frequency);
     SeekableSamples samples(input.source());
     return probeSamples(log, samples, known_format);
 }
@@ -1160,7 +1213,7 @@ static const char *typeName(InputProbeResult::Type type) {
 static InputProbeResult::Type classifyChunk(Logger &log, const vector<float> &samples, double sample_rate) {
     using Type = InputProbeResult::Type;
     const ChunkStats stats = analyzeChunk(log, samples, 0);
-    if (stats.line_strength < 0.25)
+    if (stats.line_strength < c_min_line_strength)
         return Type::eUnknown;
     auto periodFits = [&](Type type, double period) {
         const double line_hz = type == Type::eMuseRf ? c_muse_line_hz
