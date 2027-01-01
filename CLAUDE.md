@@ -309,6 +309,10 @@ Audio, Video, Decoder, Input, Output; levels 0–4 = off, error, warn, info, deb
   and the decode's temporal donor refuses a pixel
   next to a hole in its own frame (`hole_nearby_prev/next`), which was that hole's dark but legal
   tail.  Judged by the raw-minus-concealed streak measure of that session, not by eye.
+- `MUSELD_DUMP_PROBE=<path>` — the raw bytes of the last 16 windows (64 MiB) a live input's
+  detection read while looking for the sample format, written when it settles on one, that
+  window last; `museld --log I4 --probe - < <path>` replays the decision.  For a wrong format
+  on a live input, which cannot be read again.
 - `MUSELD_DUMP_VBI_FAIL=<path>` — each VBI code line that failed to slice, as 910
   floats (the 4 fsc frame-buffer row).
 - `MUSELD_DUMP_FRAME=<path>` — one whole frame buffer (the de-emphasized, rescaled
@@ -617,7 +621,10 @@ standard comes 3 s after the first classifiable chunk, 5-6 s after a spinning-up
 detects sample format, MUSE/NTSC RF type and sample rate from short windows of samples: a file
 is sampled at a few positions spread over its length, a live input (pipe, fifo, udp://) is read
 window after window until the verdict is clear (what it consumed is gone; the first window is
-replayed to the reader so a FLAC header is not lost). This is museld's default: type, rate and
+replayed to the reader so a FLAC header is not lost; a live format is committed to only on a
+clear line lock on a video carrier, and a clear verdict only once two more windows repeat its
+line period, both because of a disc spinning up -- a stream recorded over a stop and a start
+of the player, piped into `museld --probe -` from different byte offsets, is the test). This is museld's default: type, rate and
 format are each detected only when not given (`--input-type`, `--sample-freq`, `--input-format`
 or the extension), and `--probe` prints the measurements instead of decoding.
 

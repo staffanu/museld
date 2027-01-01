@@ -254,7 +254,9 @@ TEST_CASE("Probe reads a live input window after window until the signal starts"
     uniform_real_distribution<float> dist(-0.1f, 0.1f);
     vector<float> samples(12 << 20);
     for (auto &s : samples) s = dist(rng);
-    const auto rf = synthesizeRf(c_samples, 40e6, 15734.2657, 8.2e6, 0.9e6, 2.301e6, 262.5);
+    // Long enough for the window the format is found in and the three the
+    // verdict takes (a clear one and the two that repeat its line period)
+    const auto rf = synthesizeRf(4 * c_samples, 40e6, 15734.2657, 8.2e6, 0.9e6, 2.301e6, 262.5);
     samples.insert(samples.end(), rf.begin(), rf.end());
     // and a marker the player can recognize after the handover, starting on a
     // block boundary of the player's reader so a lost sample would show as a

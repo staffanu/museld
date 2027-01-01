@@ -8,8 +8,12 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <format>
+#include <fstream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -358,19 +362,37 @@ optional<InputFormat> detectFormatByMagic(SampleSource &source) {
 // (a u8 file read as u16 still pairs correlated bytes) and only the distance
 // to perfect correlation separates them.  When more than one candidate
 // survives, the caller breaks the tie by which one shows video line structure.
+double formatBytesPerSample(InputFormat format);
+
 vector<InputFormat> rawFormatCandidates(Logger &log, SampleSource &source) {
     constexpr InputFormat formats[] = {eUint8, eSint8, eUint16, eSint16, eUint16BE, eSint16BE, eLds};
-    constexpr uint32_t score_samples = 1 << 20;
+    // Every format is scored on the same stretch of bytes, so the count of
+    // samples follows the format's width.  With the same count of samples a
+    // 16-bit reading covered twice the bytes of an 8-bit one, and on a live
+    // window in which a disc's signal began past the first quarter the 16-bit
+    // readings alone saw it: they scored 0.99 against the true s8's 0.38, and
+    // the stream was read as s16 at half its rate from then on.
+    constexpr int64_t score_bytes = 2 << 20;
+    constexpr int64_t score_offset_bytes = 16 << 20;
     vector<pair<double, InputFormat>> scored;
+    map<InputFormat, double> roughness; // mean step between adjacent samples
     for (InputFormat fmt : formats) {
+        const double bytes_per_sample = formatBytesPerSample(fmt);
+        // multiples of 4: the lds reader unpacks four samples at a time
+        const auto score_samples = (uint32_t)((double)score_bytes / bytes_per_sample) / 4 * 4;
+        const auto score_offset = (int64_t)((double)score_offset_bytes / bytes_per_sample) / 4 * 4;
         // Score away from the file start, where lead-in may not look like RF,
         // but fall back to the start for short files
-        auto samples = readChunk(source, fmt, 8 << 20, score_samples);
+        auto samples = readChunk(source, fmt, score_offset, score_samples);
         if (samples.empty())
             samples = readChunk(source, fmt, 0, score_samples);
         if (samples.empty())
             continue;
         double score = lag1Autocorrelation(samples);
+        double step = 0;
+        for (size_t i = 1; i < samples.size(); i++)
+            step += abs(samples[i] - samples[i - 1]);
+        roughness[fmt] = step / (double)samples.size();
         log.debug(eInput, std::format("Probe: format {} lag-1 autocorrelation {:+.4f}",
                                       inputFormatName(fmt), score));
         if (score > 0.15)
@@ -392,6 +414,33 @@ vector<InputFormat> rawFormatCandidates(Logger &log, SampleSource &source) {
                          "looking for video structure under each of them");
         for (InputFormat fmt : formats)
             candidates.push_back(fmt);
+    }
+    // Signed against unsigned is decided here and not by the line structure.
+    // The wrong one of the two wraps by the full scale wherever the signal
+    // crosses the middle of its range, so its steps from sample to sample are
+    // the larger; where the signal never crosses, the two readings are the
+    // same but for an offset.  Line structure cannot tell them apart and can
+    // be fooled: a player's idle output hovers a count or two below zero in
+    // an s8 stream, every touch of zero is a full-scale spike under u8, and a
+    // faint periodic pattern in it then reads as strong lines (a live s8
+    // stream was taken as u8 MUSE RF at 44.6 MHz).
+    constexpr pair<InputFormat, InputFormat> signedness[] = {{eUint8, eSint8}, {eUint16, eSint16},
+                                                             {eUint16BE, eSint16BE}};
+    for (const auto &[a, b] : signedness) {
+        if (!roughness.contains(a) || !roughness.contains(b))
+            continue;
+        const double ra = roughness[a], rb = roughness[b];
+        if (max(ra, rb) <= 1.3 * min(ra, rb))
+            continue;
+        const InputFormat wrapped = ra > rb ? a : b, smooth = ra > rb ? b : a;
+        // the smoother reading takes the other's place where it was not a candidate itself
+        const auto it = find(candidates.begin(), candidates.end(), wrapped);
+        if (it == candidates.end())
+            continue;
+        if (find(candidates.begin(), candidates.end(), smooth) == candidates.end())
+            *it = smooth;
+        else
+            candidates.erase(it);
     }
     return candidates;
 }
@@ -894,6 +943,23 @@ FormatVerdict findFormat(Logger &log, SampleSource &source, const vector<InputFo
     return verdict;
 }
 
+// Whether an analysis that found line structure found it on something a disc
+// carries: the muse-16 fold, the 480-sample line of MUSE baseband, or an FM
+// carrier in one of the bands classify() knows (at the period found or at a
+// half or a third of it, as there).  The live probe commits to a format on
+// this, not on line structure alone: the window in which a disc's signal
+// begins holds the player's idle output and then a clipped burst well below
+// any carrier, which repeats strongly enough under the 16-bit readings of an
+// s8 stream for them to be taken as its format.
+bool carriesVideo(const FileAnalysis &a) {
+    if (a.isMuse16() || abs(a.line_period - 480.0) / 480.0 < 0.005)
+        return true;
+    for (int harmonic = 1; harmonic <= 3; harmonic++)
+        if (bandOfCarrier(a.cycles_per_line / harmonic) != CarrierBand::eNone)
+            return true;
+    return false;
+}
+
 // The type and the sample rate from an analysis that found video structure;
 // the field period test reads more of `source` where it is needed.
 void classify(Logger &log, SampleSource &source, const FileAnalysis &best, InputProbeResult &result) {
@@ -1009,8 +1075,18 @@ constexpr size_t c_live_window_bytes = (size_t)c_chunk_samples * 2;
 constexpr uint32_t c_live_block_samples = 1 << 16;
 // How often to say that a live input still shows nothing recognizable
 constexpr int c_live_report_every = 10;
-// A line lock this strong needs no second window (clean RF measures 0.9+)
+// The windows MUSELD_DUMP_PROBE keeps: 64 MiB, a second of a 62.5 MHz s8 stream
+constexpr size_t c_live_dump_windows = 16;
+// A line lock this strong (clean RF measures 0.9+) is taken once the line
+// period has repeated over c_live_clear_windows more windows.  Not at once: a
+// disc spinning up shows line locks of 0.75-0.85 from about half speed on,
+// with the NTSC audio carrier in place (it scales with the line rate), while
+// its line period falls 20 % per second, and a verdict taken there gave the
+// sample rate of whatever speed the disc had in that window (a 62.5 MHz
+// stream taken as 60, 76.5, 87.5 and 96.5 MHz).  Consecutive windows are a
+// tenth of a second apart, 2 % of the period during the run-up.
 constexpr double c_live_clear_strength = 0.6;
+constexpr int c_live_clear_windows = 2;
 // A verdict below that is waited out: a locked disc with a picture shows
 // 0.8-0.97 even on a rotted copy (NYCSTM 0.88).  The GGV1011's capture opens
 // on black pictures and the player seeking, where the line-to-line
@@ -1052,8 +1128,8 @@ vector<uint8_t> readLiveWindow(ByteSource &source, size_t n) {
 // started before the player plays, it waits through the lead-in, and whatever
 // the detection consumed is gone, which a live input does not miss.  The
 // format comes first, from windows of raw bytes interpreted under each
-// candidate (committed to only once one shows video structure, or the
-// stream's signature says FLAC); from then on one reader decodes the stream,
+// candidate (committed to only once one shows the line structure of a video
+// carrier, or the stream's signature says FLAC); from then on one reader decodes the stream,
 // so that FLAC works too, and the player continues from that reader.
 //
 // With the sample rate known, a verdict must have been measured at its type's
@@ -1074,6 +1150,11 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
         return abs(attempt.line_period - expected) / expected <= 0.03;
     };
     string misfit; // the last verdict refused for its line period
+    // MUSELD_DUMP_PROBE=<path>: the raw bytes of the last windows read while
+    // the format was looked for, written when it is settled, the window it
+    // was settled on last -- `museld --probe - < path` replays the decision
+    const char *dump_path = getenv("MUSELD_DUMP_PROBE");
+    deque<vector<uint8_t>> dump_windows;
     InputProbeResult result;
     optional<InputFormat> format = known_format;
     vector<uint8_t> window;
@@ -1087,13 +1168,23 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
             window = readLiveWindow(input.source(), c_live_window_bytes);
             if (window.empty())
                 return result; // the stream ended before anything came
+            if (dump_path) {
+                dump_windows.push_back(window);
+                if (dump_windows.size() > c_live_dump_windows)
+                    dump_windows.pop_front();
+            }
             MemorySamples samples(window);
             if (auto magic = detectFormatByMagic(samples)) {
                 format = magic;
             } else {
                 const auto candidates = rawFormatCandidates(log, samples);
                 const FormatVerdict verdict = findFormat(log, samples, candidates);
-                if (verdict.have_structure)
+                // The format is committed to for good, so on a clear line
+                // lock only: a player that has just stopped a disc puts out
+                // a faint 28 kHz pattern that an s8 stream read as u8 shows
+                // at 0.25, and the stream was taken as u8 on that
+                if (verdict.have_structure && carriesVideo(verdict.best)
+                    && (verdict.best.isMuse16() || verdict.best.line_strength >= c_live_clear_strength))
                     format = verdict.format;
             }
             if (!format) {
@@ -1105,6 +1196,14 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
                                                  windows, c_live_window_bytes >> 20));
                 continue;
             }
+        }
+        if (dump_path && !dump_windows.empty()) {
+            ofstream dump(dump_path, ios::binary | ios::trunc);
+            for (const auto &w : dump_windows)
+                dump.write((const char *)w.data(), (streamsize)w.size());
+            log.info(eInput, std::format("Probe: wrote the last {} windows of the format search to {}",
+                                         dump_windows.size(), dump_path));
+            dump_windows.clear();
         }
         if (!reader) {
             // From here one reader decodes the stream, starting with the
@@ -1130,15 +1229,17 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
             decided = false;
         }
         bool steady = false;
+        bool confirmed = false;
         if (decided) {
             steady_windows = prev_period > 0
                              && abs(attempt.line_period - prev_period) / prev_period < c_live_steady_period
                              ? steady_windows + 1 : 0;
             prev_period = attempt.line_period;
             steady = steady_windows >= c_live_steady_windows;
+            confirmed = attempt.line_strength >= c_live_clear_strength && steady_windows >= c_live_clear_windows;
             // The latest of a steady run is the locked disc; otherwise the
             // strongest so far is the best guess
-            if (!have_result || steady || attempt.line_strength > result.line_strength) {
+            if (!have_result || steady || confirmed || attempt.line_strength > result.line_strength) {
                 result = attempt;
                 have_result = true;
             }
@@ -1146,10 +1247,10 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
             steady_windows = 0;
             prev_period = 0;
         }
-        // A clear verdict is taken as it is; a weak one (the signal begins
-        // in this window, or the content gives the line period little to
-        // lock on) is waited out until the line period holds still
-        if (have_result && (result.line_strength >= c_live_clear_strength || steady))
+        // A clear verdict is taken once the next windows repeat its line
+        // period; a weak one (the content gives the line period little to
+        // lock on) is waited out until the period has held still for longer
+        if (have_result && (steady || confirmed))
             break;
         if (have_result && weak_windows >= c_live_max_weak_windows) {
             log.warn(eInput, std::format("Probe: no clear line structure in {} windows of the live input "
@@ -1170,6 +1271,8 @@ InputProbeResult probeLive(Logger &log, PreparedInput &input, optional<InputForm
             misfit.clear();
         }
     }
+    if (!result.format)
+        result.format = format; // the stream ended between the format and a verdict
     input.adoptReader(std::move(reader), *format);
     return result;
 }
